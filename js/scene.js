@@ -64,6 +64,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.octx = this.overlay.getContext('2d');
     this.vis = new CS.Visibility();
     this.visInstances = [this.vis];
+    this.allyPolys = [];
     this.dayT = 0; this.darkAlpha = 0.87;
 
     // ---- input refs ----
@@ -115,6 +116,8 @@ CS.MainScene = class extends Phaser.Scene {
     this.swings = [];
     this.damageIndicators = [];
     this.muzzleIllum = 0; this.muzzleIllumMax = 0.14; this.muzzleIllumR = 460;
+    this.netRole = null; this.guestActor = null; this.remoteInput = null;
+    this.snapT = 0; this.inputT = 0; this.netDayT = null;
     this.targeting = false;
     this.scoreBlue = 0; this.scoreRed = 0;
     this.trauma = 0;
@@ -169,6 +172,7 @@ CS.MainScene = class extends Phaser.Scene {
     }
     this.bots = [];
     this.visInstances = [this.vis];
+    if (CS.Net.role === 'guest') { this.guestActor = null; this.updateHUD(); return; }
     const diff = CS.DIFFICULTY[CS.Settings.difficulty] || CS.DIFFICULTY.normal;
     const redNames = ['VIPER', 'GHOST', 'RAVEN', 'HAVOC', 'NOMAD', 'SPECTRE', 'ONYX'];
     const blueNames = ['ALPHA', 'BRAVO', 'DELTA', 'ECHO', 'FOXTROT'];
@@ -206,12 +210,14 @@ CS.MainScene = class extends Phaser.Scene {
     };
     for (let i = 0; i < CS.Settings.redBots; i++) spawnBot('red', i, redNames[i % redNames.length]);
     for (let i = 0; i < CS.Settings.blueBots; i++) spawnBot('blue', i, blueNames[i % blueNames.length]);
+    if (this.netRole === 'host' && CS.Net.guestConnected) { this.guestActor = null; this.onGuestJoined(); }
     this.updateHUD();
   }
 
   startGame() {
     CS.SFX.init();
     CS.SFX.ambientStart();
+    this.netRole = CS.Net.role;
     this.resetGame();
     this.state = 'playing';
   }
@@ -238,9 +244,9 @@ CS.MainScene = class extends Phaser.Scene {
     const w = CS.Weapons[a.weaponSlot];
     if (!w.melee) a.loadouts[a.weaponSlot] = { ammo: a.ammo, reserve: a.reserve };
   }
-  switchWeapon(slot) {
+  switchWeapon(slot, a = this.player) {
     if (this.state !== 'playing') return;
-    const p = this.player;
+    const p = a;
     if (!p.alive || !CS.Weapons[slot] || slot === p.weaponSlot) return;
     this.stashLoadout(p);
     p.weaponSlot = slot;
@@ -251,16 +257,16 @@ CS.MainScene = class extends Phaser.Scene {
     CS.SFX.click();
     this.updateHUD();
   }
-  tryReload() {
+  tryReload(a = this.player) {
     if (this.state !== 'playing') return;
-    const p = this.player, w = CS.Weapons[p.weaponSlot];
+    const p = a, w = CS.Weapons[p.weaponSlot];
     if (!p.alive || w.melee || p.reloading || p.ammo >= w.mag || p.reserve <= 0) return;
     p.reloading = true; p.reloadT = w.reloadTime;
     CS.SFX.reload();
   }
 
-  currentSpread() {
-    const p = this.player, w = CS.Weapons[p.weaponSlot];
+  currentSpread(a = this.player) {
+    const p = a, w = CS.Weapons[p.weaponSlot];
     if (w.melee) return 0.01;
     const spd = Math.hypot(p.sprite.body.velocity.x, p.sprite.body.velocity.y);
     const moveRatio = Math.min(1, spd / p.speed);
@@ -268,11 +274,11 @@ CS.MainScene = class extends Phaser.Scene {
   }
 
   // point under the cursor, capped at weapon range + elliptical dispersion radii
-  getAimPoint() {
-    const p = this.player, w = CS.Weapons[p.weaponSlot], m = CS.Input.mouse;
+  getAimPoint(a = this.player, m = CS.Input.mouse) {
+    const p = a, w = CS.Weapons[p.weaponSlot];
     const baseAngle = Math.atan2(m.y - p.y, m.x - p.x);
     const aimDist = Math.max(30, Math.min(Math.hypot(m.x - p.x, m.y - p.y), w.range || 900));
-    const dispA = Math.tan(this.currentSpread()) * aimDist + 6; // along the shot line
+    const dispA = Math.tan(this.currentSpread(a)) * aimDist + 6; // along the shot line
     return {
       tx: p.x + Math.cos(baseAngle) * aimDist,
       ty: p.y + Math.sin(baseAngle) * aimDist,
@@ -281,15 +287,15 @@ CS.MainScene = class extends Phaser.Scene {
     };
   }
 
-  tryFire() {
-    const p = this.player, w = CS.Weapons[p.weaponSlot];
+  tryFire(a = this.player, aimOverride = null) {
+    const p = a, w = CS.Weapons[p.weaponSlot];
     if (!p.alive || p.reloading || p.fireCd > 0) return;
-    if (w.melee) { this.meleeAttack(); return; }
-    if (p.ammo <= 0) { this.tryReload(); CS.SFX.click(); return; }
+    if (w.melee) { this.meleeAttack(p); return; }
+    if (p.ammo <= 0) { this.tryReload(p); CS.SFX.click(); return; }
     const mx = p.x + Math.cos(p.angle) * w.muzzle;
     const my = p.y + Math.sin(p.angle) * w.muzzle;
     // fire at the cursor zone: bullet stops at the aim point, scatter = accuracy
-    const aim = this.getAimPoint();
+    const aim = aimOverride || this.getAimPoint(p);
     // elliptical dispersion: tighter along the shot line, wider sideways
     const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
     const ca = Math.cos(aim.baseAngle), sn = Math.sin(aim.baseAngle);
@@ -300,7 +306,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.bullets.push({
       x: mx, y: my, px: mx, py: my,
       vx: bdx / blen * w.bulletSpeed, vy: bdy / blen * w.bulletSpeed,
-      team: 'blue', damage: w.damage, life: 1.6, owner: this.player,
+      team: 'blue', damage: w.damage, life: 1.6, owner: p,
       maxDist: blen, traveled: 0,
       aimX: aim.tx, aimY: aim.ty, disp: aim.disp,
     });
@@ -310,9 +316,11 @@ CS.MainScene = class extends Phaser.Scene {
     for (let i = 0; i < 3; i++) {
       this.particles.push({ type: 'dust', x: mx, y: my, vx: Math.cos(p.angle) * (40 + Math.random() * 60) + (Math.random() - 0.5) * 30, vy: Math.sin(p.angle) * (40 + Math.random() * 60) + (Math.random() - 0.5) * 30, life: 0.4, maxLife: 0.4, size: 3 + Math.random() * 4, friction: 0.9 });
     }
-    // muzzle flash briefly lights the whole area around the player (360°, incl. behind)
-    this.muzzleIllum = this.muzzleIllumMax;
-    this.muzzleIllumR = p.weaponSlot === 2 ? 540 : 460;
+    // muzzle flash briefly lights the area around the local player (360°, incl. behind)
+    if (p === this.player) {
+      this.muzzleIllum = this.muzzleIllumMax;
+      this.muzzleIllumR = p.weaponSlot === 2 ? 540 : 460;
+    }
     // eject shell casing
     const side = p.angle + Math.PI / 2;
     this.particles.push({
@@ -322,13 +330,13 @@ CS.MainScene = class extends Phaser.Scene {
       life: 1.1, maxLife: 1.1, size: 3, friction: 0.86,
     });
     CS.SFX.shot(w.sound, 0, 1);
-    this.addTrauma(w.shake * 0.05);
-    const stealth = CS.Input.keys['ShiftLeft'] || CS.Input.keys['ShiftRight'];
+    if (p === this.player) this.addTrauma(w.shake * 0.05);
+    const stealth = p === this.player && (CS.Input.keys['ShiftLeft'] || CS.Input.keys['ShiftRight']);
     this.alertBots(p.x, p.y, stealth ? 260 : 650);
   }
 
-  meleeAttack() {
-    const p = this.player, w = CS.Weapons[p.weaponSlot];
+  meleeAttack(a = this.player) {
+    const p = a, w = CS.Weapons[p.weaponSlot];
     p.fireCd = w.interval;
     CS.SFX.knife();
     this.addTrauma(w.shake * 0.05);
@@ -443,12 +451,14 @@ CS.MainScene = class extends Phaser.Scene {
     if (this.state === 'paused') return;
     const dt = Math.min(delta / 1000, 0.05);
     this.elapsed += dt;
+    if (this.netRole === 'guest') { this.updateGuest(dt); return; }
     this.updateDayNight();
     const input = CS.Input;
 
     if (this.state === 'playing') {
       this.updatePlayer(dt);
       this.updateBots(dt);
+      if (this.netRole === 'host' && this.guestActor) this.updateRemoteActor(dt);
       this.updateBullets(dt);
       this.updateGrenades(dt);
     } else {
@@ -468,12 +478,21 @@ CS.MainScene = class extends Phaser.Scene {
     this.drawOverlay(dt);
     this.updateHUD();
 
+    if (this.netRole === 'host' && CS.Net.guestConnected) {
+      this.snapT -= dt;
+      if (this.snapT <= 0) { this.snapT = 1 / 30; CS.Net.sendSnapshot(this.makeSnapshot()); }
+    }
+
     input.mouse.justDown = false;
   }
 
   // smooth 4-minute day/night cycle: dayT 0 = deep night, 1 = full day
   updateDayNight() {
     this.dayT = 0.5 - 0.5 * Math.cos(this.elapsed * (Math.PI * 2 / 240));
+    this.applyDayParams();
+  }
+
+  applyDayParams() {
     const d = this.dayT;
     // daylight: wider cone, longer sight, bigger peripheral field
     for (const v of this.visInstances) {
@@ -571,8 +590,202 @@ CS.MainScene = class extends Phaser.Scene {
     return best;
   }
 
+  // ================= MULTIPLAYER (host authoritative) =================
+  onGuestJoined() {
+    if (this.netRole !== 'host' || this.guestActor) return;
+    const sp = CS.Spawns[5];
+    const bot = CS.makeActor(this, { x: sp[0], y: sp[1], team: 'blue', name: 'GUEST', speed: 235 });
+    this.physics.add.collider(bot.sprite, this.wallBodies);
+    bot.remote = true;
+    bot.dmgMult = 1;
+    bot.loadouts = { 1: { ammo: 30, reserve: 120 }, 2: { ammo: 7, reserve: 35 } };
+    bot.vis = new CS.Visibility(); bot.vis.rays = 100; bot.visT = 0;
+    this.visInstances.push(bot.vis);
+    this.bots.push(bot);
+    this.guestActor = bot;
+    this.remoteInput = null;
+  }
+
+  onGuestLeft() {
+    if (!this.guestActor) return;
+    const b = this.guestActor;
+    b.sprite.destroy(); b.shadow.destroy();
+    if (b.nameText) b.nameText.destroy();
+    const vi = this.visInstances.indexOf(b.vis);
+    if (vi >= 0) this.visInstances.splice(vi, 1);
+    this.bots.splice(this.bots.indexOf(b), 1);
+    this.guestActor = null;
+    this.remoteInput = null;
+  }
+
+  onRemoteInput(data) {
+    if (data && data.kind === 'in') this.remoteInput = data;
+  }
+
+  updateRemoteActor(dt) {
+    const a = this.guestActor, inp = this.remoteInput;
+    a.x = a.sprite.x; a.y = a.sprite.y;
+    if (!a.alive) {
+      if (a.dying > 0) {
+        a.dying -= dt;
+        a.sprite.rotation += a.deathSpin * dt;
+        a.sprite.setAlpha(Math.max(0, a.dying / 0.45));
+        if (a.dying <= 0) { a.sprite.setVisible(false); a.shadow.setVisible(false); }
+      }
+      a.respawnT -= dt;
+      if (a.respawnT <= 0) this.respawn(a);
+      return;
+    }
+    a.invuln = Math.max(0, a.invuln - dt);
+    a.fireCd = Math.max(0, a.fireCd - dt);
+    a.bloom = Math.max(0, a.bloom - CS.Weapons[a.weaponSlot].bloomDecay * dt);
+    if (a.reloading) {
+      a.reloadT -= dt;
+      if (a.reloadT <= 0) {
+        const w = CS.Weapons[a.weaponSlot];
+        const need = w.mag - a.ammo, take = Math.min(need, a.reserve);
+        a.ammo += take; a.reserve -= take;
+        a.reloading = false;
+      }
+    }
+    if (!inp) { a.sprite.setVelocity(0, 0); return; }
+    const keys = inp.keys || {};
+    if (inp.slot && inp.slot !== a.weaponSlot) this.switchWeapon(inp.slot, a);
+    if (keys.KeyR) this.tryReload(a);
+    const stealth = keys.ShiftLeft || keys.ShiftRight;
+    const spd = stealth ? 340 : 235;
+    let dx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    let dy = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+    const len = Math.hypot(dx, dy);
+    if (len > 0) { dx /= len; dy /= len; }
+    a.sprite.setVelocity(dx * spd, dy * spd);
+    const m = inp.mouse || { x: a.x + 100, y: a.y };
+    a.angle = Math.atan2(m.y - a.y, m.x - a.x);
+    a.sprite.setRotation(a.angle);
+    if (inp.fire) this.tryFire(a, this.getAimPoint(a, m));
+  }
+
+  makeSnapshot() {
+    const actors = [this.player].concat(this.bots).map(a => ({
+      id: a.id, team: a.team, name: a.name,
+      x: Math.round(a.x), y: Math.round(a.y), angle: Math.round(a.angle * 100) / 100,
+      hp: Math.round(a.hp), maxHp: a.maxHp, alive: a.alive, elite: !!a.elite,
+      weaponSlot: a.weaponSlot, ammo: a.ammo, reserve: a.reserve,
+    }));
+    return {
+      kind: 'snap', state: this.state, dayT: Math.round(this.dayT * 1000) / 1000,
+      scoreBlue: this.scoreBlue, scoreRed: this.scoreRed,
+      me: this.guestActor ? this.guestActor.id : null,
+      actors,
+      bullets: this.bullets.map(b => ({ x: Math.round(b.x), y: Math.round(b.y), px: Math.round(b.px), py: Math.round(b.py), team: b.team })),
+      flashes: this.flashes.map(f => ({ x: Math.round(f.x), y: Math.round(f.y), angle: f.angle, t: f.t, max: f.max, team: f.team })),
+    };
+  }
+
+  // ---- guest: remote render mode (no local simulation) ----
+  updateGuest(dt) {
+    const input = CS.Input;
+    this.inputT -= dt;
+    if (this.inputT <= 0 && CS.Net.conn && CS.Net.conn.open) {
+      this.inputT = 1 / 30;
+      const keys = {};
+      for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft', 'ShiftRight', 'KeyR']) if (input.keys[k]) keys[k] = true;
+      const slot = input.keys.Digit1 ? 1 : input.keys.Digit2 ? 2 : input.keys.Digit3 ? 3 : 0;
+      CS.Net.sendInput({ kind: 'in', keys, mouse: { x: input.mouse.x, y: input.mouse.y }, fire: input.mouse.down, slot });
+    }
+    input.mouse.justDown = false;
+    if (this.netDayT != null) { this.dayT = this.netDayT; this.applyDayParams(); }
+    this.applyNetTargets(dt);
+    this.updateMotes(dt);
+    this.updateVisuals(dt);
+    this.drawOverlay(dt);
+    this.updateHUD();
+  }
+
+  applySnapshot(s) {
+    if (this.netRole !== 'guest' || !s || s.kind !== 'snap') return;
+    if (this.player.sprite.body) this.player.sprite.body.enable = false;
+    this.netDayT = s.dayT;
+    this.scoreBlue = s.scoreBlue; this.scoreRed = s.scoreRed;
+    if (s.state !== this.state) {
+      this.state = s.state;
+      if (s.state === 'over') this.endGame(this.scoreBlue >= this.scoreRed);
+    }
+    const seen = new Set();
+    for (const d of s.actors) {
+      seen.add(d.id);
+      if (d.id === s.me) { this.applyNetActor(this.player, d); continue; }
+      let actor = this.bots.find(b => b.netId === d.id);
+      if (!actor) {
+        actor = CS.makeActor(this, { x: d.x, y: d.y, team: d.team, name: d.name, speed: 150 });
+        actor.sprite.body.enable = false;
+        if (d.team === 'blue') {
+          actor.vis = new CS.Visibility(); actor.vis.rays = 100; actor.visT = 0;
+          this.visInstances.push(actor.vis);
+        }
+        if (d.elite) {
+          actor.elite = true; actor.maxHp = 150;
+          if (actor.nameText) actor.nameText.setText('★ ' + actor.name).setColor('#ffd970');
+        }
+        this.bots.push(actor);
+      }
+      actor.netId = d.id;
+      this.applyNetActor(actor, d);
+    }
+    for (let i = this.bots.length - 1; i >= 0; i--) {
+      const b = this.bots[i];
+      if (!seen.has(b.netId)) {
+        b.sprite.destroy(); b.shadow.destroy();
+        if (b.nameText) b.nameText.destroy();
+        if (b.aura) b.aura.destroy();
+        const vi = this.visInstances.indexOf(b.vis);
+        if (vi >= 0) this.visInstances.splice(vi, 1);
+        this.bots.splice(i, 1);
+      }
+    }
+    this.bullets = s.bullets.map(b => ({ ...b }));
+    this.flashes = s.flashes.map(f => ({ ...f }));
+  }
+
+  applyNetActor(a, d) {
+    a.netTarget = { x: d.x, y: d.y, angle: d.angle };
+    a.hp = d.hp; a.maxHp = d.maxHp;
+    a.weaponSlot = d.weaponSlot; a.ammo = d.ammo; a.reserve = d.reserve;
+    if (d.alive && !a.alive) {
+      a.alive = true;
+      a.sprite.setVisible(true); a.shadow.setVisible(true);
+      if (a.sprite.body) a.sprite.body.enable = false;
+    } else if (!d.alive && a.alive) {
+      a.alive = false;
+      a.sprite.setVisible(false); a.shadow.setVisible(false);
+      if (a.nameText) a.nameText.setVisible(false);
+    }
+  }
+
+  applyNetTargets(dt) {
+    const k = 1 - Math.exp(-18 * dt);
+    const lerpActor = a => {
+      if (!a.netTarget) return;
+      a.sprite.x += (a.netTarget.x - a.sprite.x) * k;
+      a.sprite.y += (a.netTarget.y - a.sprite.y) * k;
+      a.sprite.rotation += CS.angleDiff(a.netTarget.angle, a.sprite.rotation) * k;
+      a.angle = a.sprite.rotation;
+      a.x = a.sprite.x; a.y = a.sprite.y;
+    };
+    lerpActor(this.player);
+    for (const b of this.bots) lerpActor(b);
+  }
+
+  onHostLeft() {
+    this.state = 'over';
+    document.getElementById('end-title').textContent = 'CONNECTION LOST';
+    document.getElementById('end-title').style.color = 'var(--red)';
+    document.getElementById('end-stats').innerHTML = 'Host closed the room.';
+    document.getElementById('end-screen').classList.remove('hidden');
+  }
+
   updateBots(dt) {
-    for (const bot of this.bots) this.updateBot(bot, dt);
+    for (const bot of this.bots) if (!bot.remote) this.updateBot(bot, dt);
     // gentle separation
     for (let i = 0; i < this.bots.length; i++) {
       for (let j = i + 1; j < this.bots.length; j++) {
@@ -1010,13 +1223,13 @@ CS.MainScene = class extends Phaser.Scene {
     const flashR = this.muzzleIllumR * (0.35 + 0.65 * flashF);
     this.flashPoly = flashF > 0 ? this.vis.computeCircle(p.x, p.y, flashR) : null;
     // pass 1: sync positions + allied optics polygons
-    const allyPolys = [];
+    this.allyPolys = [];
     for (const bot of this.bots) {
       bot.x = bot.sprite.x; bot.y = bot.sprite.y;
       if (bot.team === 'blue' && bot.alive && bot.vis) {
         bot.visT -= dt;
         if (bot.visT <= 0) { bot.vis.compute(bot.x, bot.y, bot.angle); bot.visT = 0.1; }
-        if (bot.vis.polygon.length) allyPolys.push(bot.vis.polygon);
+        if (bot.vis.polygon.length) this.allyPolys.push(bot.vis.polygon);
       }
     }
     // pass 2: visibility from player polygon, flash, or allied polygons
@@ -1028,7 +1241,7 @@ CS.MainScene = class extends Phaser.Scene {
         bot.aura.setAlpha(0.32 + 0.12 * Math.sin(this.elapsed * 4 + bot.phase));
       }
       const inFlash = this.flashPoly && this.vis.containsIn(this.flashPoly, bot.x, bot.y);
-      const seenByAlly = bot.team === 'red' && allyPolys.some(poly => this.vis.containsIn(poly, bot.x, bot.y));
+      const seenByAlly = bot.team === 'red' && this.allyPolys.some(poly => this.vis.containsIn(poly, bot.x, bot.y));
       const visible = (bot.alive || bot.dying > 0) && (bot.team === 'blue' || this.vis.contains(bot.x, bot.y) || inFlash || seenByAlly);
       bot.sprite.setVisible(visible);
       bot.shadow.setVisible(visible);
@@ -1099,6 +1312,14 @@ CS.MainScene = class extends Phaser.Scene {
       this.ui.kia.classList.remove('hidden');
       this.ui.kia.textContent = `KIA // REDEPLOYING IN ${Math.max(0, p.respawnT).toFixed(1)}`;
     } else this.ui.kia.classList.add('hidden');
+  }
+
+  // is a world point inside any active vision (player, allies, muzzle flash)?
+  pointVisible(x, y) {
+    if (this.vis.contains(x, y)) return true;
+    if (this.flashPoly && this.vis.containsIn(this.flashPoly, x, y)) return true;
+    for (const poly of this.allyPolys) if (this.vis.containsIn(poly, x, y)) return true;
+    return false;
   }
 
   drawOverlay(dt) {
@@ -1199,6 +1420,7 @@ CS.MainScene = class extends Phaser.Scene {
     }
     // bullet tracers (visible even in darkness): glow + core
     for (const b of this.bullets) {
+      if (!this.pointVisible(b.x, b.y) && !this.pointVisible(b.px, b.py)) continue;
       const glow = b.team === 'blue' ? '120,180,255' : '255,110,110';
       ctx.strokeStyle = `rgba(${glow},0.22)`; ctx.lineWidth = 7;
       ctx.beginPath(); ctx.moveTo(b.px, b.py); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -1212,6 +1434,7 @@ CS.MainScene = class extends Phaser.Scene {
       const f = this.flashes[i];
       f.t -= dt;
       if (f.t <= 0) { this.flashes.splice(i, 1); continue; }
+      if (!this.pointVisible(f.x, f.y)) continue;
       const a = f.t / f.max;
       const r = 24 + 44 * a;
       const col = f.team === 'blue' ? '160,200,255' : '255,180,140';
@@ -1236,6 +1459,7 @@ CS.MainScene = class extends Phaser.Scene {
     }
     // bullet impact light flashes
     for (const f of this.impactFlashes) {
+      if (!this.pointVisible(f.x, f.y)) continue;
       const a = f.t / f.max;
       const g = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, f.r);
       g.addColorStop(0, `rgba(255,210,140,${0.6 * a})`);

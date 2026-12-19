@@ -94,6 +94,13 @@
       </div>
     </div>
     <button class="btn" id="start-btn">DEPLOY</button>
+    <div id="mp">
+      <button class="btn small" id="mp-host-btn">HOST CO-OP</button>
+      <button class="btn small" id="mp-join-btn">JOIN CO-OP</button>
+      <input id="mp-code" placeholder="ROOM CODE" maxlength="24">
+      <div id="room-link" class="hidden"></div>
+      <div id="mp-status"></div>
+    </div>
     <div class="sub blink" style="margin-top:24px;font-size:12px">You only see what your optics cover // First to 10 frags</div>
   </div>
 
@@ -113,12 +120,14 @@
 </div>
 
 <script src="vendor/phaser.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/world.js"></script>
 <script src="js/visibility.js"></script>
 <script src="js/sprites.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/scene.js"></script>
+<script src="js/net.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

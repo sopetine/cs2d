@@ -115,6 +115,18 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('end-screen').classList.add('hidden');
     document.getElementById('start-screen').classList.remove('hidden');
   });
+  // ---- multiplayer ----
+  document.getElementById('mp-host-btn').addEventListener('click', () => CS.Net.host());
+  document.getElementById('mp-join-btn').addEventListener('click', () => {
+    const code = document.getElementById('mp-code').value.trim();
+    if (!code) { CS.Net.status('ENTER ROOM CODE'); return; }
+    CS.Net.join(code);
+  });
+  const roomParam = new URLSearchParams(location.search).get('room');
+  if (roomParam) {
+    document.getElementById('mp-code').value = roomParam;
+    CS.Net.status('ROOM ' + roomParam + ' — press JOIN CO-OP');
+  }
   document.getElementById('resume-btn').addEventListener('click', () => CS.scene.togglePause());
   document.getElementById('pause-restart-btn').addEventListener('click', () => {
     document.getElementById('pause-screen').classList.add('hidden');

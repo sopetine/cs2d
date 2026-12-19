@@ -158,6 +158,16 @@ html, body {
 #settings select { width: 118px; cursor: pointer; }
 #settings input:focus, #settings select:focus { border-color: var(--amber); }
 
+/* Multiplayer */
+#mp { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 18px; }
+.btn.small { padding: 8px 18px; font-size: 15px; }
+#mp-code {
+  background: #0a140a; color: var(--amber); border: 1px solid var(--border); outline: none;
+  font-family: 'VT323', monospace; font-size: 20px; width: 220px; text-align: center; padding: 4px 8px;
+}
+#room-link { font-size: 13px; color: var(--phosphor); word-break: break-all; max-width: 520px; opacity: 0.8; }
+#mp-status { font-size: 13px; letter-spacing: 2px; color: var(--amber); min-height: 16px; }
+
 /* Overlays */
 .overlay {
   position: fixed; inset: 0; z-index: 200;
