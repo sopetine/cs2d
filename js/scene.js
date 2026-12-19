@@ -63,6 +63,8 @@ CS.MainScene = class extends Phaser.Scene {
     this.overlay = document.getElementById('fx-overlay');
     this.octx = this.overlay.getContext('2d');
     this.vis = new CS.Visibility();
+    this.visInstances = [this.vis];
+    this.dayT = 0; this.darkAlpha = 0.87;
 
     // ---- input refs ----
     this.ui = {
@@ -84,6 +86,7 @@ CS.MainScene = class extends Phaser.Scene {
       feed: document.getElementById('killfeed'),
       crosshair: document.getElementById('crosshair'),
       aimRing: document.getElementById('aim-ring'),
+      dayClock: document.getElementById('dayclock'),
       hitmarker: document.getElementById('hitmarker'),
       vignette: document.getElementById('vignette'),
       kia: document.getElementById('kia-note'),
@@ -165,6 +168,7 @@ CS.MainScene = class extends Phaser.Scene {
       if (b.aura) b.aura.destroy();
     }
     this.bots = [];
+    this.visInstances = [this.vis];
     const diff = CS.DIFFICULTY[CS.Settings.difficulty] || CS.DIFFICULTY.normal;
     const redNames = ['VIPER', 'GHOST', 'RAVEN', 'HAVOC', 'NOMAD', 'SPECTRE', 'ONYX'];
     const blueNames = ['ALPHA', 'BRAVO', 'DELTA', 'ECHO', 'FOXTROT'];
@@ -182,6 +186,13 @@ CS.MainScene = class extends Phaser.Scene {
       bot.flow = new CS.FlowField(32);
       bot.flowT = Math.random() * 0.4;
       bot.target = null; bot.targetT = 0;
+      if (team === 'blue') {
+        // allied optics: own visibility polygon, shared with the player
+        bot.vis = new CS.Visibility();
+        bot.vis.rays = 100;
+        bot.visT = Math.random() * 0.1;
+        this.visInstances.push(bot.vis);
+      }
       if (team === 'red' && i === eliteIdx) {
         bot.elite = true;
         bot.maxHp = 150; bot.hp = 150;
@@ -256,15 +267,16 @@ CS.MainScene = class extends Phaser.Scene {
     return w.spreadBase + p.bloom + moveRatio * w.spreadMove;
   }
 
-  // point under the cursor, capped at weapon range + current dispersion radius
+  // point under the cursor, capped at weapon range + elliptical dispersion radii
   getAimPoint() {
     const p = this.player, w = CS.Weapons[p.weaponSlot], m = CS.Input.mouse;
     const baseAngle = Math.atan2(m.y - p.y, m.x - p.x);
     const aimDist = Math.max(30, Math.min(Math.hypot(m.x - p.x, m.y - p.y), w.range || 900));
+    const dispA = Math.tan(this.currentSpread()) * aimDist + 6; // along the shot line
     return {
       tx: p.x + Math.cos(baseAngle) * aimDist,
       ty: p.y + Math.sin(baseAngle) * aimDist,
-      disp: Math.tan(this.currentSpread()) * aimDist + 6,
+      dispA, dispP: dispA * 1.7, disp: (dispA + dispA * 1.7) / 2,
       aimDist, baseAngle,
     };
   }
@@ -278,9 +290,11 @@ CS.MainScene = class extends Phaser.Scene {
     const my = p.y + Math.sin(p.angle) * w.muzzle;
     // fire at the cursor zone: bullet stops at the aim point, scatter = accuracy
     const aim = this.getAimPoint();
-    const sa = Math.random() * Math.PI * 2;
-    const sr = aim.disp * Math.pow(Math.random(), 0.65);
-    const ix = aim.tx + Math.cos(sa) * sr, iy = aim.ty + Math.sin(sa) * sr;
+    // elliptical dispersion: tighter along the shot line, wider sideways
+    const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+    const ca = Math.cos(aim.baseAngle), sn = Math.sin(aim.baseAngle);
+    const offA = gauss() * aim.dispA, offP = gauss() * aim.dispP;
+    const ix = aim.tx + ca * offA - sn * offP, iy = aim.ty + sn * offA + ca * offP;
     const bdx = ix - mx, bdy = iy - my;
     const blen = Math.hypot(bdx, bdy) || 1;
     this.bullets.push({
@@ -429,6 +443,7 @@ CS.MainScene = class extends Phaser.Scene {
     if (this.state === 'paused') return;
     const dt = Math.min(delta / 1000, 0.05);
     this.elapsed += dt;
+    this.updateDayNight();
     const input = CS.Input;
 
     if (this.state === 'playing') {
@@ -454,6 +469,19 @@ CS.MainScene = class extends Phaser.Scene {
     this.updateHUD();
 
     input.mouse.justDown = false;
+  }
+
+  // smooth 4-minute day/night cycle: dayT 0 = deep night, 1 = full day
+  updateDayNight() {
+    this.dayT = 0.5 - 0.5 * Math.cos(this.elapsed * (Math.PI * 2 / 240));
+    const d = this.dayT;
+    // daylight: wider cone, longer sight, bigger peripheral field
+    for (const v of this.visInstances) {
+      v.coneHalf = 1.0 + 0.45 * d;
+      v.coneRange = 900 + 350 * d;
+      v.nearRadius = 125 + 55 * d;
+    }
+    this.darkAlpha = 0.87 - 0.55 * d;
   }
 
   updatePlayer(dt) {
@@ -864,17 +892,21 @@ CS.MainScene = class extends Phaser.Scene {
     this.updateHUD();
   }
 
+  // random spawn point among spots at a safe distance from living enemies
+  pickSpawn(e) {
+    const enemies = e.team === 'blue'
+      ? this.bots.filter(b => b.team === 'red' && b.alive)
+      : [this.player].concat(this.bots.filter(b => b.team === 'blue' && b.alive));
+    const valid = CS.Spawns.filter(sp => !CS.collidesWall(sp[0], sp[1], e.r));
+    const safe = valid.filter(sp => enemies.every(en => Math.hypot(en.x - sp[0], en.y - sp[1]) > 220));
+    const pool = safe.length ? safe : valid;
+    return pool[Math.floor(Math.random() * pool.length)] || CS.Spawns[0];
+  }
+
   respawn(e) {
-    let x, y;
-    if (e === this.player) { x = CS.PLAYER_SPAWN.x; y = CS.PLAYER_SPAWN.y; }
-    else {
-      // farthest spawn from player
-      let best = -1;
-      for (const sp of CS.Spawns) {
-        const d = Math.hypot(sp[0] - this.player.x, sp[1] - this.player.y);
-        if (d > best && !CS.collidesWall(sp[0], sp[1], e.r)) { best = d; x = sp[0]; y = sp[1]; }
-      }
-      if (x == null) { x = CS.Spawns[0][0]; y = CS.Spawns[0][1]; }
+    const sp = this.pickSpawn(e);
+    const x = sp[0], y = sp[1];
+    if (e !== this.player) {
       e.botMag = CS.BOT_RIFLE.mag; e.botReloadT = 0;
       e.state = 'hunt'; e.memoryT = 0; e.lastKnown = null;
       e.target = null; e.targetT = 0; e.flowT = 0;
@@ -973,12 +1005,22 @@ CS.MainScene = class extends Phaser.Scene {
       } else img.setVisible(false);
     }
 
-    // bot visibility: vision polygon, or the muzzle-flash polygon (line of sight, all directions)
+    // bot visibility: own vision polygon, muzzle flash, or allied optics
     const flashF = this.muzzleIllum > 0 ? this.muzzleIllum / this.muzzleIllumMax : 0;
     const flashR = this.muzzleIllumR * (0.35 + 0.65 * flashF);
     this.flashPoly = flashF > 0 ? this.vis.computeCircle(p.x, p.y, flashR) : null;
+    // pass 1: sync positions + allied optics polygons
+    const allyPolys = [];
     for (const bot of this.bots) {
       bot.x = bot.sprite.x; bot.y = bot.sprite.y;
+      if (bot.team === 'blue' && bot.alive && bot.vis) {
+        bot.visT -= dt;
+        if (bot.visT <= 0) { bot.vis.compute(bot.x, bot.y, bot.angle); bot.visT = 0.1; }
+        if (bot.vis.polygon.length) allyPolys.push(bot.vis.polygon);
+      }
+    }
+    // pass 2: visibility from player polygon, flash, or allied polygons
+    for (const bot of this.bots) {
       bot.shadow.setPosition(bot.x, bot.y + 6);
       if (bot.nameText) bot.nameText.setPosition(bot.x, bot.y - 30);
       if (bot.aura) {
@@ -986,7 +1028,8 @@ CS.MainScene = class extends Phaser.Scene {
         bot.aura.setAlpha(0.32 + 0.12 * Math.sin(this.elapsed * 4 + bot.phase));
       }
       const inFlash = this.flashPoly && this.vis.containsIn(this.flashPoly, bot.x, bot.y);
-      const visible = (bot.alive || bot.dying > 0) && (bot.team === 'blue' || this.vis.contains(bot.x, bot.y) || inFlash);
+      const seenByAlly = bot.team === 'red' && allyPolys.some(poly => this.vis.containsIn(poly, bot.x, bot.y));
+      const visible = (bot.alive || bot.dying > 0) && (bot.team === 'blue' || this.vis.contains(bot.x, bot.y) || inFlash || seenByAlly);
       bot.sprite.setVisible(visible);
       bot.shadow.setVisible(visible);
       if (bot.nameText) bot.nameText.setVisible(visible);
@@ -1064,8 +1107,9 @@ CS.MainScene = class extends Phaser.Scene {
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, CS.WORLD_W, CS.WORLD_H);
-    // darkness
-    ctx.fillStyle = 'rgba(2, 5, 2, 0.87)';
+    // darkness: deep night -> bright day, warm tint by day
+    const d = this.dayT || 0;
+    ctx.fillStyle = `rgba(${2 + 26 * d}, ${5 + 26 * d}, ${2 + 20 * d}, ${this.darkAlpha})`;
     ctx.fillRect(0, 0, CS.WORLD_W, CS.WORLD_H);
     // erase visibility polygon in soft layers (subtle optics flicker on core)
     ctx.globalCompositeOperation = 'destination-out';
@@ -1082,6 +1126,19 @@ CS.MainScene = class extends Phaser.Scene {
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
       ctx.fill();
+    }
+    // allied bot optics share their vision with the player
+    for (const bot of this.bots) {
+      if (bot.team !== 'blue' || !bot.alive || !bot.vis || !bot.vis.polygon.length) continue;
+      const pts = bot.vis.polygon;
+      for (const [scale, alpha] of [[1.06, 0.22], [1.0, 0.8]]) {
+        ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(bot.x + (pts[0].x - bot.x) * scale, bot.y + (pts[0].y - bot.y) * scale);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(bot.x + (pts[i].x - bot.x) * scale, bot.y + (pts[i].y - bot.y) * scale);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     // muzzle flash: brief 360° illumination, but only line-of-sight (walls block it)
     if (this.flashPoly) {
@@ -1308,6 +1365,7 @@ CS.MainScene = class extends Phaser.Scene {
     ui.scoreBlue.textContent = this.scoreBlue;
     ui.scoreRed.textContent = this.scoreRed;
     ui.bots.textContent = this.bots.filter(b => b.alive && b.team === 'red').length;
+    if (ui.dayClock) ui.dayClock.textContent = this.dayT > 0.7 ? 'DAY' : this.dayT > 0.3 ? 'TWILIGHT' : 'NIGHT';
 
     // target zone ring at the cursor: dispersion radius + enemy-in-zone highlight
     const ring = ui.aimRing;
@@ -1316,13 +1374,20 @@ CS.MainScene = class extends Phaser.Scene {
       ring.style.display = show ? 'block' : 'none';
       if (show) {
         const aim = this.getAimPoint();
-        const d = Math.max(16, Math.min(340, aim.disp * 2 * (CS.Input.pxPerUnit || 1)));
-        ring.style.width = d + 'px';
-        ring.style.height = d + 'px';
+        const pxu = CS.Input.pxPerUnit || 1;
+        const wA = Math.max(16, Math.min(300, aim.dispA * 2 * pxu));
+        const hP = Math.max(24, Math.min(420, aim.dispP * 2 * pxu));
+        ring.style.width = wA + 'px';
+        ring.style.height = hP + 'px';
+        ring.style.transform = `translate(-50%, -50%) rotate(${aim.baseAngle}rad)`;
         let onTarget = false;
+        const ca = Math.cos(aim.baseAngle), sn = Math.sin(aim.baseAngle);
         for (const bot of this.bots) {
           if (!bot.alive || bot.team !== 'red') continue;
-          if (Math.hypot(bot.x - aim.tx, bot.y - aim.ty) < aim.disp + bot.r + 10) { onTarget = true; break; }
+          const dx = bot.x - aim.tx, dy = bot.y - aim.ty;
+          const offA = dx * ca + dy * sn, offP = -dx * sn + dy * ca;
+          const rr = bot.r + 10;
+          if ((offA * offA) / ((aim.dispA + rr) ** 2) + (offP * offP) / ((aim.dispP + rr) ** 2) < 1) { onTarget = true; break; }
         }
         ring.classList.toggle('on-target', onTarget);
       }

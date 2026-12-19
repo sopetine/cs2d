@@ -138,6 +138,13 @@ html, body {
 }
 .hidden { display: none !important; }
 
+#dayclock {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 60; pointer-events: none;
+  font-size: 15px; letter-spacing: 4px; color: var(--phosphor);
+  text-shadow: 0 0 8px rgba(120, 255, 150, 0.4); opacity: 0.75;
+}
+
 /* Match settings */
 #settings { display: flex; gap: 26px; margin: 20px 0 24px; }
 .set-row { display: flex; flex-direction: column; align-items: center; gap: 7px; }
