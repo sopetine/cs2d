@@ -85,6 +85,7 @@ CS.MainScene = class extends Phaser.Scene {
       bots: document.getElementById('bots-text'),
       feed: document.getElementById('killfeed'),
       crosshair: document.getElementById('crosshair'),
+      aimRing: document.getElementById('aim-ring'),
       chT: document.querySelector('.ch-t'), chB: document.querySelector('.ch-b'),
       chL: document.querySelector('.ch-l'), chR: document.querySelector('.ch-r'),
       hitmarker: document.getElementById('hitmarker'),
@@ -249,19 +250,39 @@ CS.MainScene = class extends Phaser.Scene {
     return w.spreadBase + p.bloom + moveRatio * w.spreadMove;
   }
 
+  // point under the cursor, capped at weapon range + current dispersion radius
+  getAimPoint() {
+    const p = this.player, w = CS.Weapons[p.weaponSlot], m = CS.Input.mouse;
+    const baseAngle = Math.atan2(m.y - p.y, m.x - p.x);
+    const aimDist = Math.max(30, Math.min(Math.hypot(m.x - p.x, m.y - p.y), w.range || 900));
+    return {
+      tx: p.x + Math.cos(baseAngle) * aimDist,
+      ty: p.y + Math.sin(baseAngle) * aimDist,
+      disp: Math.tan(this.currentSpread()) * aimDist + 6,
+      aimDist, baseAngle,
+    };
+  }
+
   tryFire() {
     const p = this.player, w = CS.Weapons[p.weaponSlot];
     if (!p.alive || p.reloading || p.fireCd > 0) return;
     if (w.melee) { this.meleeAttack(); return; }
     if (p.ammo <= 0) { this.tryReload(); CS.SFX.click(); return; }
-    const spread = this.currentSpread();
-    const angle = p.angle + (Math.random() * 2 - 1) * spread;
     const mx = p.x + Math.cos(p.angle) * w.muzzle;
     const my = p.y + Math.sin(p.angle) * w.muzzle;
+    // fire at the cursor zone: bullet stops at the aim point, scatter = accuracy
+    const aim = this.getAimPoint();
+    const sa = Math.random() * Math.PI * 2;
+    const sr = aim.disp * Math.pow(Math.random(), 0.65);
+    const ix = aim.tx + Math.cos(sa) * sr, iy = aim.ty + Math.sin(sa) * sr;
+    const bdx = ix - mx, bdy = iy - my;
+    const blen = Math.hypot(bdx, bdy) || 1;
     this.bullets.push({
       x: mx, y: my, px: mx, py: my,
-      vx: Math.cos(angle) * w.bulletSpeed, vy: Math.sin(angle) * w.bulletSpeed,
-      team: 'blue', damage: w.damage, life: 1.1,
+      vx: bdx / blen * w.bulletSpeed, vy: bdy / blen * w.bulletSpeed,
+      team: 'blue', damage: w.damage, life: 1.6,
+      maxDist: blen, traveled: 0,
+      aimX: aim.tx, aimY: aim.ty, disp: aim.disp,
     });
     p.ammo--; p.fireCd = w.interval;
     p.bloom = Math.min(w.bloomMax, p.bloom + w.bloomPerShot);
@@ -476,8 +497,11 @@ CS.MainScene = class extends Phaser.Scene {
       this.particles.push({ type: 'dust', x: p.x, y: p.y + 8, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, life: 0.5, maxLife: 0.5, size: 4, friction: 0.9 });
     }
 
-    // aim
-    p.angle = Math.atan2(input.mouse.y - p.y, input.mouse.x - p.x);
+    // aim: limited turn rate gives the soldier weight (shots still go to the cursor zone)
+    const targetAngle = Math.atan2(input.mouse.y - p.y, input.mouse.x - p.x);
+    const turn = CS.angleDiff(targetAngle, p.angle);
+    const maxTurn = 16 * dt;
+    p.angle += Math.max(-maxTurn, Math.min(maxTurn, turn));
     p.sprite.setRotation(p.angle);
     p.sprite.setAlpha(p.invuln > 0 && Math.sin(this.elapsed * 18) > 0 ? 0.45 : 1);
 
@@ -668,6 +692,7 @@ CS.MainScene = class extends Phaser.Scene {
       const b = this.bullets[i];
       b.px = b.x; b.py = b.y;
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+      if (b.maxDist != null) b.traveled += Math.hypot(b.x - b.px, b.y - b.py);
       let bestT = 2, hitEntity = null;
 
       for (const w of CS.Walls) {
@@ -689,12 +714,25 @@ CS.MainScene = class extends Phaser.Scene {
         const hx = b.px + (b.x - b.px) * bestT, hy = b.py + (b.y - b.py) * bestT;
         if (hitEntity) {
           const hitAngle = hitEntity === this.player ? Math.atan2(-b.vy, -b.vx) : null;
-          this.damageEntity(hitEntity, b.damage, b.team, b.team === 'blue' ? this.player : null, hx, hy, hitAngle, Math.atan2(b.vy, b.vx));
+          let dmg = b.damage;
+          if (b.aimX != null) {
+            // accuracy: full damage at the cursor point, falls off toward the zone edge
+            const off = Math.hypot(hitEntity.x - b.aimX, hitEntity.y - b.aimY);
+            const acc = Math.max(0.3, Math.min(1, 1 - off / (b.disp + hitEntity.r + 26)));
+            dmg = b.damage * acc;
+          }
+          this.damageEntity(hitEntity, dmg, b.team, b.team === 'blue' ? this.player : null, hx, hy, hitAngle, Math.atan2(b.vy, b.vx));
         } else {
           this.addDecal('bullethole', hx, hy, 20, 0.8 + Math.random() * 0.4, 0.9);
           for (let k = 0; k < 3; k++) {
             this.particles.push({ type: 'spark', x: hx, y: hy, vx: (Math.random() - 0.5) * 220, vy: (Math.random() - 0.5) * 220, life: 0.18, maxLife: 0.18, size: 1.6, friction: 0.85, color: 0xffd970 });
           }
+        }
+        this.bullets.splice(i, 1);
+      } else if (b.maxDist != null && b.traveled >= b.maxDist) {
+        // round ends at the aim point: small fizzle, never flies beyond the cursor
+        for (let k = 0; k < 2; k++) {
+          this.particles.push({ type: 'spark', x: b.x, y: b.y, vx: (Math.random() - 0.5) * 90, vy: (Math.random() - 0.5) * 90, life: 0.12, maxLife: 0.12, size: 1.3, friction: 0.85, color: 0x9fd8ff });
         }
         this.bullets.splice(i, 1);
       } else if (b.life <= 0 || b.x < 0 || b.x > CS.WORLD_W || b.y < 0 || b.y > CS.WORLD_H) {
@@ -1193,6 +1231,25 @@ CS.MainScene = class extends Phaser.Scene {
     ui.chB.style.top = gap + 'px';
     ui.chL.style.left = (-gap - 8) + 'px';
     ui.chR.style.left = gap + 'px';
+
+    // target zone ring at the cursor: dispersion radius + enemy-in-zone highlight
+    const ring = ui.aimRing;
+    if (ring) {
+      const show = p.alive && this.state === 'playing' && !w.melee;
+      ring.style.display = show ? 'block' : 'none';
+      if (show) {
+        const aim = this.getAimPoint();
+        const d = Math.max(16, Math.min(340, aim.disp * 2 * (CS.Input.pxPerUnit || 1)));
+        ring.style.width = d + 'px';
+        ring.style.height = d + 'px';
+        let onTarget = false;
+        for (const bot of this.bots) {
+          if (!bot.alive) continue;
+          if (Math.hypot(bot.x - aim.tx, bot.y - aim.ty) < aim.disp + bot.r + 10) { onTarget = true; break; }
+        }
+        ring.classList.toggle('on-target', onTarget);
+      }
+    }
   }
 
   togglePause() {

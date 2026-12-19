@@ -107,6 +107,15 @@ html, body {
 .ch { position: absolute; background: var(--phosphor); box-shadow: 0 0 4px var(--phosphor); }
 .ch-t, .ch-b { width: 2px; height: 8px; left: -1px; }
 .ch-l, .ch-r { height: 2px; width: 8px; top: -1px; }
+/* target zone: shot dispersion radius at cursor distance */
+#aim-ring {
+  position: absolute; left: 0; top: 0;
+  width: 20px; height: 20px;
+  border: 1px solid rgba(120, 255, 150, 0.28);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+#aim-ring.on-target { border-color: rgba(255, 80, 80, 0.7); }
 #hitmarker {
   position: fixed; z-index: 71; pointer-events: none;
   width: 0; height: 0; opacity: 0;

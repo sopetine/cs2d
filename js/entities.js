@@ -6,13 +6,13 @@ CS.Weapons = {
     id: 'm4', name: 'M4A1', slot: 1, auto: true,
     damage: 26, interval: 0.095, mag: 30, reserve: 120, reloadTime: 1.7,
     spreadBase: 0.014, spreadMove: 0.055, bloomPerShot: 0.012, bloomMax: 0.14, bloomDecay: 2.4,
-    bulletSpeed: 2400, muzzle: 25, sound: 'm4', shake: 1.1,
+    bulletSpeed: 2400, muzzle: 25, sound: 'm4', shake: 1.1, range: 900,
   },
   2: {
     id: 'deagle', name: 'Desert Eagle', slot: 2, auto: false,
     damage: 55, interval: 0.26, mag: 7, reserve: 35, reloadTime: 1.9,
     spreadBase: 0.004, spreadMove: 0.035, bloomPerShot: 0.05, bloomMax: 0.2, bloomDecay: 3.2,
-    bulletSpeed: 2600, muzzle: 19, sound: 'deagle', shake: 3.2,
+    bulletSpeed: 2600, muzzle: 19, sound: 'deagle', shake: 3.2, range: 1400,
   },
   3: {
     id: 'knife', name: 'Knife', slot: 3, melee: true, auto: true,

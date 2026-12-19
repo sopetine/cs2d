@@ -43,6 +43,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // ---- resize: scale stage (both canvases) to fit window ----
   function resize() {
     const scale = Math.min(window.innerWidth / CS.WORLD_W, window.innerHeight / CS.WORLD_H);
+    input.pxPerUnit = scale;
     stage.style.width = CS.WORLD_W * scale + 'px';
     stage.style.height = CS.WORLD_H * scale + 'px';
   }
