@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CS2D // TACTICAL TERMINAL</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="crt">
+  <div id="game-wrap">
+    <div id="stage">
+      <canvas id="fx-overlay" width="1600" height="1000"></canvas>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div class="hud-row">
+      <div class="panel">
+        <div class="label">Operator // Vitals</div>
+        <div class="value" id="hp-text">100</div>
+        <div id="health-bar"><div id="health-fill" style="width:100%"></div></div>
+        <div class="label" id="hp-status" style="margin-top:5px">STABLE</div>
+      </div>
+      <div class="panel" id="scoreboard">
+        <div class="label">Score // Blue vs Red</div>
+        <div class="value"><span id="score-blue" style="color:var(--blue)">0</span> : <span id="score-red" style="color:var(--red)">0</span></div>
+        <div id="score-progress"><div id="score-progress-fill"></div></div>
+        <div class="label" style="margin-top:4px">First to 10 frags</div>
+      </div>
+    </div>
+    <div class="hud-row">
+      <div class="panel" id="weapon-panel">
+        <div class="label">Weapon // <span id="weapon-name">M4A1</span></div>
+        <div class="value" id="ammo-text" style="font-size:22px">30 / 120</div>
+        <div id="ammo-pips"></div>
+        <div id="reload-bar"><div id="reload-fill"></div></div>
+        <div id="weapon-slots">
+          <span class="wslot active" data-slot="1">1 M4</span>
+          <span class="wslot" data-slot="2">2 DEAGLE</span>
+          <span class="wslot" data-slot="3">3 KNIFE</span>
+        </div>
+        <div id="grenade-info" style="margin-top:6px;font-size:11px;letter-spacing:1px;color:var(--amber)">FRAG <span id="grenade-pips">●●</span></div>
+      </div>
+      <div class="panel" style="text-align:right">
+        <div class="label">Hostiles Active</div>
+        <div class="value" id="bots-text" style="font-size:22px;color:var(--red)">4</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="killfeed"></div>
+
+  <div id="crosshair">
+    <div class="ch ch-t"></div><div class="ch ch-b"></div>
+    <div class="ch ch-l"></div><div class="ch ch-r"></div>
+    <div class="ch ch-dot"></div>
+  </div>
+  <div id="hitmarker"><div class="hm hm1"></div><div class="hm hm2"></div></div>
+  <div id="vignette"></div>
+  <div id="kia-note" class="hidden"></div>
+
+  <div class="overlay" id="start-screen">
+    <h1>CS<span class="red">2D</span></h1>
+    <div class="sub">// Tactical Terminal // Vision Protocol Online</div>
+    <div class="controls">
+      <span class="key">W A S D</span><span class="desc">Move</span>
+      <span class="key">MOUSE</span><span class="desc">Aim / look</span>
+      <span class="key">L-CLICK</span><span class="desc">Fire</span>
+      <span class="key">1 / 2 / 3</span><span class="desc">M4A1 / Deagle / Knife</span>
+      <span class="key">R</span><span class="desc">Reload</span>
+      <span class="key">RMB / G</span><span class="desc">Frag grenade (select area)</span>
+      <span class="key">SHIFT</span><span class="desc">Stealth walk (quiet)</span>
+      <span class="key">ESC</span><span class="desc">Pause</span>
+    </div>
+    <button class="btn" id="start-btn">DEPLOY</button>
+    <div class="sub blink" style="margin-top:24px;font-size:12px">You only see what your optics cover // First to 10 frags</div>
+  </div>
+
+  <div class="overlay hidden" id="end-screen">
+    <h1 id="end-title">VICTORY</h1>
+    <div id="end-stats"></div>
+    <button class="btn" id="restart-btn">REDEPLOY</button>
+  </div>
+  <div class="overlay hidden" id="pause-screen">
+    <h1>PAUSED</h1>
+    <div class="sub">// Tactical hold</div>
+    <button class="btn" id="resume-btn" style="margin-bottom:18px">RESUME</button><br>
+    <button class="btn" id="pause-restart-btn" style="background:var(--amber)">RESTART</button>
+  </div>
+  <div id="grain"></div>
+</div>
+
+<script src="vendor/phaser.min.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/world.js"></script>
+<script src="js/visibility.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

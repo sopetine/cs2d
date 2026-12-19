@@ -1,0 +1,1216 @@
+/* CS2D // MainScene — game logic, combat, bots, grenades, VFX, FOV overlay */
+window.CS = window.CS || {};
+
+CS.MainScene = class extends Phaser.Scene {
+  constructor() { super('main'); }
+
+  create() {
+    CS.Sprites.build(this);
+    this.elapsed = 0;
+    this.state = 'menu';
+
+    // ---- layers ----
+    this.add.tileSprite(0, 0, CS.WORLD_W, CS.WORLD_H, 'floor').setOrigin(0).setDepth(0);
+    for (const s of CS.Sites) this.add.image(s.x, s.y, 'site' + s.label).setDepth(1).setAlpha(0.9);
+
+    // ---- walls: visuals + static bodies ----
+    const g = this.add.graphics().setDepth(10);
+    this.wallBodies = [];
+    for (const w of CS.Walls) {
+      g.fillStyle(0x000000, 0.35); g.fillRect(w.x + 6, w.y + 8, w.w, w.h);          // shadow
+      g.fillStyle(0x333d33, 1); g.fillRect(w.x, w.y, w.w, w.h);                     // base
+      g.fillStyle(0x46524a, 1); g.fillRect(w.x, w.y, w.w, 4);                       // top bevel
+      g.fillStyle(0x3c483e, 1); g.fillRect(w.x, w.y, 4, w.h);                       // left bevel
+      g.fillStyle(0x20281f, 1); g.fillRect(w.x, w.y + w.h - 4, w.w, 4);             // bottom shade
+      g.fillStyle(0x242e24, 1); g.fillRect(w.x + w.w - 4, w.y, 4, w.h);             // right shade
+      g.lineStyle(1, 0x0c0f0c, 1); g.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
+      // rivets along long walls
+      g.fillStyle(0x1a211a, 1);
+      const rivetStep = 46;
+      if (w.w > w.h) {
+        for (let rx = w.x + 14; rx < w.x + w.w - 8; rx += rivetStep) { g.fillCircle(rx, w.y + 8, 1.6); g.fillCircle(rx, w.y + w.h - 8, 1.6); }
+      } else {
+        for (let ry = w.y + 14; ry < w.y + w.h - 8; ry += rivetStep) { g.fillCircle(w.x + 8, ry, 1.6); g.fillCircle(w.x + w.w - 8, ry, 1.6); }
+      }
+      // amber corner brackets (tactical look)
+      g.lineStyle(2, 0xffb000, 0.22);
+      const L = 10;
+      g.beginPath();
+      g.moveTo(w.x + 3, w.y + 3 + L); g.lineTo(w.x + 3, w.y + 3); g.lineTo(w.x + 3 + L, w.y + 3);
+      g.moveTo(w.x + w.w - 3 - L, w.y + 3); g.lineTo(w.x + w.w - 3, w.y + 3); g.lineTo(w.x + w.w - 3, w.y + 3 + L);
+      g.moveTo(w.x + 3, w.y + w.h - 3 - L); g.lineTo(w.x + 3, w.y + w.h - 3); g.lineTo(w.x + 3 + L, w.y + w.h - 3);
+      g.moveTo(w.x + w.w - 3 - L, w.y + w.h - 3); g.lineTo(w.x + w.w - 3, w.y + w.h - 3); g.lineTo(w.x + w.w - 3, w.y + w.h - 3 - L);
+      g.strokePath();
+      const zone = this.add.zone(w.x + w.w / 2, w.y + w.h / 2, w.w, w.h);
+      this.physics.add.existing(zone, true);
+      this.wallBodies.push(zone);
+    }
+
+    // ---- dynamic layer objects ----
+    this.hpGfx = this.add.graphics().setDepth(41);
+    this.vfxGfx = this.add.graphics().setDepth(50);
+    this.decals = [];
+    this.bloodDecals = [];
+    this.corpses = [];
+    this._pipKey = null;
+    this.haze = [
+      { x: 400, y: 300, r: 420, vx: 6, vy: 3 },
+      { x: 1100, y: 700, r: 500, vx: -5, vy: 4 },
+      { x: 800, y: 500, r: 380, vx: 4, vy: -3 },
+    ];
+
+    // ---- overlay canvas (FOV darkness, tracers, flashes, grenades) ----
+    this.overlay = document.getElementById('fx-overlay');
+    this.octx = this.overlay.getContext('2d');
+    this.vis = new CS.Visibility();
+    this.flow = new CS.FlowField(32);
+    this.flowT = 0;
+
+    // ---- input refs ----
+    this.ui = {
+      hp: document.getElementById('hp-text'),
+      hpFill: document.getElementById('health-fill'),
+      hpStatus: document.getElementById('hp-status'),
+      ammo: document.getElementById('ammo-text'),
+      ammoPips: document.getElementById('ammo-pips'),
+      reloadBar: document.getElementById('reload-bar'),
+      reloadFill: document.getElementById('reload-fill'),
+      weaponName: document.getElementById('weapon-name'),
+      grenadeInfo: document.getElementById('grenade-info'),
+      grenadePips: document.getElementById('grenade-pips'),
+      scoreProgressFill: document.getElementById('score-progress-fill'),
+      slots: document.querySelectorAll('.wslot'),
+      scoreBlue: document.getElementById('score-blue'),
+      scoreRed: document.getElementById('score-red'),
+      bots: document.getElementById('bots-text'),
+      feed: document.getElementById('killfeed'),
+      crosshair: document.getElementById('crosshair'),
+      chT: document.querySelector('.ch-t'), chB: document.querySelector('.ch-b'),
+      chL: document.querySelector('.ch-l'), chR: document.querySelector('.ch-r'),
+      hitmarker: document.getElementById('hitmarker'),
+      vignette: document.getElementById('vignette'),
+      kia: document.getElementById('kia-note'),
+      stage: document.getElementById('stage'),
+    };
+
+    // ---- player ----
+    this.player = CS.makeActor(this, { x: CS.PLAYER_SPAWN.x, y: CS.PLAYER_SPAWN.y, team: 'blue', speed: 235 });
+    this.player.nameText = null;
+    this.physics.add.collider(this.player.sprite, this.wallBodies);
+    // elite-style aura + motion-trail pool
+    this.playerAura = this.add.image(0, 0, 'glow').setDepth(24).setBlendMode(Phaser.BlendModes.ADD).setTint(0x4da6ff).setScale(1.3);
+    this.trailHist = [];
+    this.trailImgs = [];
+    for (let i = 0; i < 10; i++) {
+      this.trailImgs.push(this.add.image(0, 0, 'soldier_blue_m4').setDepth(26).setVisible(false));
+    }
+
+    this.bots = [];
+    this.bullets = [];
+    this.particles = [];
+    this.flashes = [];
+    this.blasts = [];
+    this.grenadeList = [];
+    this.swings = [];
+    this.damageIndicators = [];
+    this.muzzleIllum = 0; this.muzzleIllumMax = 0.14; this.muzzleIllumR = 460;
+    this.targeting = false;
+    this.scoreBlue = 0; this.scoreRed = 0;
+    this.trauma = 0;
+    this.vignetteFlash = 0;
+    this.hitmarkerT = 0;
+
+    // ambient dust motes
+    this.motes = [];
+    for (let i = 0; i < 60; i++) {
+      this.motes.push({
+        x: Math.random() * CS.WORLD_W, y: Math.random() * CS.WORLD_H,
+        vx: (Math.random() - 0.5) * 8, vy: (Math.random() - 0.5) * 8 - 3,
+        size: 1 + Math.random() * 1.4, phase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    this.resetGame();
+    CS.scene = this; // debug/testing handle
+  }
+
+  // ================= GAME FLOW =================
+  resetGame() {
+    this.scoreBlue = 0; this.scoreRed = 0;
+    this.bullets.length = 0; this.particles.length = 0;
+    this.flashes.length = 0; this.blasts.length = 0; this.grenadeList.length = 0;
+    this.swings.length = 0; this.damageIndicators.length = 0; this.muzzleIllum = 0;
+    this.targeting = false; this.trauma = 0;
+    this.trailHist.length = 0;
+    for (const d of this.decals) d.destroy();
+    this.decals.length = 0;
+    for (const d of this.bloodDecals) d.destroy();
+    this.bloodDecals.length = 0;
+    for (const c of this.corpses) c.destroy();
+    this.corpses.length = 0;
+    this.ui.feed.innerHTML = '';
+
+    const p = this.player;
+    p.sprite.setPosition(CS.PLAYER_SPAWN.x, CS.PLAYER_SPAWN.y);
+    p.sprite.setVelocity(0, 0);
+    p.hp = 100; p.alive = true; p.kills = 0; p.deaths = 0;
+    p.weaponSlot = 1; p.reloading = false; p.fireCd = 0; p.bloom = 0;
+    p.invuln = 2; p.respawnT = 0; p.grenades = 2;
+    p.loadouts = { 1: { ammo: 30, reserve: 120 }, 2: { ammo: 7, reserve: 35 } };
+    this.applyLoadout(p);
+    p.sprite.setTexture('soldier_blue_m4');
+    p.sprite.setVisible(true); p.shadow.setVisible(true);
+
+    for (const b of this.bots) {
+      b.sprite.destroy(); b.shadow.destroy();
+      if (b.nameText) b.nameText.destroy();
+      if (b.aura) b.aura.destroy();
+    }
+    this.bots = [];
+    const names = ['VIPER', 'GHOST', 'RAVEN', 'HAVOC'];
+    const eliteIdx = Math.floor(Math.random() * 4);
+    for (let i = 0; i < 4; i++) {
+      const sp = CS.Spawns[(i * 3 + 1) % CS.Spawns.length];
+      const bot = CS.makeActor(this, {
+        x: sp[0], y: sp[1], team: 'red', name: names[i], speed: 150 + Math.random() * 40,
+        accuracy: 0.5 + Math.random() * 0.25,
+      });
+      this.physics.add.collider(bot.sprite, this.wallBodies);
+      bot.elite = i === eliteIdx;
+      bot.dmgMult = 1;
+      if (bot.elite) {
+        bot.maxHp = 150; bot.hp = 150;
+        bot.accuracy = Math.min(0.9, bot.accuracy + 0.12);
+        bot.dmgMult = 1.25;
+        bot.nameText.setText('★ ' + bot.name).setColor('#ffd970');
+        bot.aura = this.add.image(bot.x, bot.y, 'glow').setDepth(24)
+          .setBlendMode(Phaser.BlendModes.ADD).setTint(0xffd970).setScale(1.25).setAlpha(0.4);
+      }
+      this.bots.push(bot);
+    }
+    this.updateHUD();
+  }
+
+  startGame() {
+    CS.SFX.init();
+    CS.SFX.ambientStart();
+    this.resetGame();
+    this.state = 'playing';
+  }
+
+  endGame(won) {
+    this.state = 'over';
+    this.targeting = false;
+    document.getElementById('end-title').textContent = won ? 'VICTORY' : 'DEFEAT';
+    document.getElementById('end-title').style.color = won ? 'var(--phosphor)' : 'var(--red)';
+    document.getElementById('end-stats').innerHTML =
+      `FINAL SCORE &nbsp; <span class="win">${this.scoreBlue}</span> : <span class="lose">${this.scoreRed}</span><br>` +
+      `YOUR FRAGS: ${this.player.kills} &nbsp;//&nbsp; DEATHS: ${this.player.deaths}`;
+    document.getElementById('end-screen').classList.remove('hidden');
+  }
+
+  // ================= WEAPONS =================
+  applyLoadout(a) {
+    const w = CS.Weapons[a.weaponSlot];
+    if (w.melee) { a.ammo = 0; a.reserve = 0; return; }
+    a.ammo = a.loadouts[a.weaponSlot].ammo;
+    a.reserve = a.loadouts[a.weaponSlot].reserve;
+  }
+  stashLoadout(a) {
+    const w = CS.Weapons[a.weaponSlot];
+    if (!w.melee) a.loadouts[a.weaponSlot] = { ammo: a.ammo, reserve: a.reserve };
+  }
+  switchWeapon(slot) {
+    if (this.state !== 'playing') return;
+    const p = this.player;
+    if (!p.alive || !CS.Weapons[slot] || slot === p.weaponSlot) return;
+    this.stashLoadout(p);
+    p.weaponSlot = slot;
+    p.reloading = false;
+    p.fireCd = Math.max(p.fireCd, 0.25);
+    this.applyLoadout(p);
+    p.sprite.setTexture(`soldier_blue_${CS.Weapons[slot].id}`);
+    CS.SFX.click();
+    this.updateHUD();
+  }
+  tryReload() {
+    if (this.state !== 'playing') return;
+    const p = this.player, w = CS.Weapons[p.weaponSlot];
+    if (!p.alive || w.melee || p.reloading || p.ammo >= w.mag || p.reserve <= 0) return;
+    p.reloading = true; p.reloadT = w.reloadTime;
+    CS.SFX.reload();
+  }
+
+  currentSpread() {
+    const p = this.player, w = CS.Weapons[p.weaponSlot];
+    if (w.melee) return 0.01;
+    const spd = Math.hypot(p.sprite.body.velocity.x, p.sprite.body.velocity.y);
+    const moveRatio = Math.min(1, spd / p.speed);
+    return w.spreadBase + p.bloom + moveRatio * w.spreadMove;
+  }
+
+  tryFire() {
+    const p = this.player, w = CS.Weapons[p.weaponSlot];
+    if (!p.alive || p.reloading || p.fireCd > 0) return;
+    if (w.melee) { this.meleeAttack(); return; }
+    if (p.ammo <= 0) { this.tryReload(); CS.SFX.click(); return; }
+    const spread = this.currentSpread();
+    const angle = p.angle + (Math.random() * 2 - 1) * spread;
+    const mx = p.x + Math.cos(p.angle) * w.muzzle;
+    const my = p.y + Math.sin(p.angle) * w.muzzle;
+    this.bullets.push({
+      x: mx, y: my, px: mx, py: my,
+      vx: Math.cos(angle) * w.bulletSpeed, vy: Math.sin(angle) * w.bulletSpeed,
+      team: 'blue', damage: w.damage, life: 1.1,
+    });
+    p.ammo--; p.fireCd = w.interval;
+    p.bloom = Math.min(w.bloomMax, p.bloom + w.bloomPerShot);
+    this.flashes.push({ x: mx, y: my, angle: p.angle, t: 0.07, max: 0.07, team: 'blue' });
+    // muzzle flash briefly lights the whole area around the player (360°, incl. behind)
+    this.muzzleIllum = this.muzzleIllumMax;
+    this.muzzleIllumR = p.weaponSlot === 2 ? 540 : 460;
+    // eject shell casing
+    const side = p.angle + Math.PI / 2;
+    this.particles.push({
+      type: 'shell', x: p.x + Math.cos(side) * 10, y: p.y + Math.sin(side) * 10,
+      vx: Math.cos(side) * (90 + Math.random() * 70) + Math.cos(p.angle) * 40,
+      vy: Math.sin(side) * (90 + Math.random() * 70) + Math.sin(p.angle) * 40,
+      life: 1.1, maxLife: 1.1, size: 3, friction: 0.86,
+    });
+    CS.SFX.shot(w.sound, 0, 1);
+    this.addTrauma(w.shake * 0.05);
+    const stealth = CS.Input.keys['ShiftLeft'] || CS.Input.keys['ShiftRight'];
+    this.alertBots(p.x, p.y, stealth ? 260 : 650);
+  }
+
+  meleeAttack() {
+    const p = this.player, w = CS.Weapons[p.weaponSlot];
+    p.fireCd = w.interval;
+    CS.SFX.knife();
+    this.addTrauma(w.shake * 0.05);
+    this.swings.push({ x: p.x, y: p.y, angle: p.angle, t: 0.16, max: 0.16 });
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      const d = Math.hypot(bot.x - p.x, bot.y - p.y);
+      if (d > w.range + bot.r) continue;
+      const toBot = Math.atan2(bot.y - p.y, bot.x - p.x);
+      if (Math.abs(CS.angleDiff(toBot, p.angle)) > w.arc) continue;
+      const toPlayer = Math.atan2(p.y - bot.y, p.x - bot.x);
+      const backstab = Math.abs(CS.angleDiff(toPlayer, bot.angle)) > 2.1;
+      this.damageEntity(bot, backstab ? w.backstab : w.damage, 'blue', p);
+    }
+  }
+
+  alertBots(x, y, radius) {
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      if (Math.hypot(bot.x - x, bot.y - y) < radius) {
+        bot.lastKnown = { x, y };
+        bot.memoryT = Math.max(bot.memoryT, 4);
+        if (bot.state === 'patrol') bot.state = 'hunt';
+      }
+    }
+  }
+
+  // ================= GRENADES (cursor area target) =================
+  getGrenadeTarget() {
+    const p = this.player, m = CS.Input.mouse;
+    let tx = m.x, ty = m.y;
+    const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy) || 1;
+    const maxRange = 480;
+    if (d > maxRange) { tx = p.x + dx / d * maxRange; ty = p.y + dy / d * maxRange; }
+    tx = Math.max(40, Math.min(CS.WORLD_W - 40, tx));
+    ty = Math.max(40, Math.min(CS.WORLD_H - 40, ty));
+    return { x: tx, y: ty };
+  }
+  beginGrenadeTarget() {
+    if (this.state !== 'playing' || !this.player.alive || this.player.grenades <= 0) return;
+    this.targeting = true;
+  }
+  releaseGrenade() {
+    if (!this.targeting) return;
+    this.targeting = false;
+    const p = this.player;
+    if (this.state !== 'playing' || !p.alive || p.grenades <= 0) return;
+    const t = this.getGrenadeTarget();
+    const dist = Math.hypot(t.x - p.x, t.y - p.y);
+    p.grenades--;
+    this.grenadeList.push({
+      sx: p.x, sy: p.y, tx: t.x, ty: t.y, x: p.x, y: p.y, z: 0,
+      t: 0, dur: 0.35 + dist / 1400, fuse: 0.85, state: 'fly',
+    });
+    CS.SFX.throwWhoosh();
+    this.updateHUD();
+  }
+  quickGrenade() { this.beginGrenadeTarget(); this.releaseGrenade(); }
+
+  updateGrenades(dt) {
+    for (let i = this.grenadeList.length - 1; i >= 0; i--) {
+      const g = this.grenadeList[i];
+      if (g.state === 'fly') {
+        g.t += dt;
+        const k = Math.min(1, g.t / g.dur);
+        g.x = g.sx + (g.tx - g.sx) * k;
+        g.y = g.sy + (g.ty - g.sy) * k;
+        g.z = Math.sin(k * Math.PI) * 60;
+        if (k >= 1) { g.state = 'landed'; g.z = 0; }
+      } else {
+        g.fuse -= dt;
+        if (g.fuse <= 0) {
+          this.explode(g.tx, g.ty);
+          this.grenadeList.splice(i, 1);
+        }
+      }
+    }
+    if (this.targeting && (!this.player.alive || this.player.grenades <= 0)) this.targeting = false;
+  }
+
+  explode(x, y) {
+    const R = 95;
+    this.blasts.push({ x, y, t: 0.35, max: 0.35 });
+    // smoke + sparks
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 40 + Math.random() * 130;
+      this.particles.push({ type: 'dust', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.8 + Math.random() * 0.6, maxLife: 1.4, size: 6 + Math.random() * 7, friction: 0.92 });
+    }
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 220;
+      this.particles.push({ type: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.3, maxLife: 0.3, size: 2, friction: 0.88, color: 0xffd970 });
+    }
+    this.addDecal('scorch', x, y, 5, 1.3, 0.85);
+    // AoE damage
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      const d = Math.hypot(bot.x - x, bot.y - y);
+      if (d < R) this.damageEntity(bot, 150 * (1 - d / R) + 25, 'blue', this.player);
+    }
+    const p = this.player;
+    if (p.alive) {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < R) this.damageEntity(p, 110 * (1 - d / R), 'red', null, null, null, Math.atan2(y - p.y, x - p.x));
+    }
+    this.addTrauma(0.85);
+    CS.SFX.explosion((x - CS.WORLD_W / 2) / (CS.WORLD_W / 2));
+    this.alertBots(x, y, 700);
+  }
+
+  // ================= UPDATE =================
+  update(time, delta) {
+    if (this.state === 'paused') return;
+    const dt = Math.min(delta / 1000, 0.05);
+    this.elapsed += dt;
+    const input = CS.Input;
+
+    if (this.state === 'playing') {
+      this.updatePlayer(dt);
+      this.updateBots(dt);
+      this.updateBullets(dt);
+      this.updateGrenades(dt);
+    } else {
+      // menu / game-over: optics follow the mouse for a live background
+      const p = this.player;
+      p.angle = Math.atan2(input.mouse.y - p.y, input.mouse.x - p.x);
+      p.sprite.setRotation(p.angle);
+    }
+    this.updateParticles(dt);
+    this.updateMotes(dt);
+    if (this.muzzleIllum > 0) this.muzzleIllum = Math.max(0, this.muzzleIllum - dt);
+    this.updateVisuals(dt);
+    this.drawOverlay(dt);
+    this.updateHUD();
+
+    input.mouse.justDown = false;
+  }
+
+  updatePlayer(dt) {
+    const p = this.player, input = CS.Input, w = CS.Weapons[p.weaponSlot];
+    p.x = p.sprite.x; p.y = p.sprite.y;
+
+    if (!p.alive) {
+      if (p.dying > 0) {
+        p.dying -= dt;
+        p.sprite.rotation += p.deathSpin * dt;
+        p.sprite.setAlpha(Math.max(0, p.dying / 0.45));
+        if (p.dying <= 0) { p.sprite.setVisible(false); p.shadow.setVisible(false); }
+      }
+      p.respawnT -= dt;
+      if (p.respawnT <= 0) this.respawn(p);
+      return;
+    }
+    p.invuln = Math.max(0, p.invuln - dt);
+    p.fireCd = Math.max(0, p.fireCd - dt);
+    p.bloom = Math.max(0, p.bloom - w.bloomDecay * dt);
+
+    if (p.reloading) {
+      p.reloadT -= dt;
+      if (p.reloadT <= 0) {
+        const need = w.mag - p.ammo, take = Math.min(need, p.reserve);
+        p.ammo += take; p.reserve -= take;
+        p.reloading = false;
+        CS.SFX.click();
+      }
+    }
+
+    // movement with inertia
+    let ix = 0, iy = 0;
+    if (input.keys['KeyW'] || input.keys['ArrowUp']) iy -= 1;
+    if (input.keys['KeyS'] || input.keys['ArrowDown']) iy += 1;
+    if (input.keys['KeyA'] || input.keys['ArrowLeft']) ix -= 1;
+    if (input.keys['KeyD'] || input.keys['ArrowRight']) ix += 1;
+    const len = Math.hypot(ix, iy);
+    const stealth = input.keys['ShiftLeft'] || input.keys['ShiftRight'];
+    const spd = p.speed * (stealth ? 0.45 : 1);
+    let tvx = 0, tvy = 0;
+    if (len > 0) { tvx = ix / len * spd; tvy = iy / len * spd; }
+    const k = 1 - Math.exp(-14 * dt);
+    p.sprite.setVelocity(
+      p.sprite.body.velocity.x + (tvx - p.sprite.body.velocity.x) * k,
+      p.sprite.body.velocity.y + (tvy - p.sprite.body.velocity.y) * k
+    );
+
+    // footsteps + dust
+    const moving = len > 0 && Math.hypot(p.sprite.body.velocity.x, p.sprite.body.velocity.y) > 40;
+    if (moving && this.elapsed - p.lastStep > (stealth ? 0.45 : 0.28)) {
+      p.lastStep = this.elapsed;
+      CS.SFX.footstep(stealth);
+      this.particles.push({ type: 'dust', x: p.x, y: p.y + 8, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, life: 0.5, maxLife: 0.5, size: 4, friction: 0.9 });
+    }
+
+    // aim
+    p.angle = Math.atan2(input.mouse.y - p.y, input.mouse.x - p.x);
+    p.sprite.setRotation(p.angle);
+    p.sprite.setAlpha(p.invuln > 0 && Math.sin(this.elapsed * 18) > 0 ? 0.45 : 1);
+
+    // motion-trail history
+    this.trailHist.unshift({ x: p.x, y: p.y, angle: p.angle, tex: p.sprite.texture.key });
+    if (this.trailHist.length > 10) this.trailHist.pop();
+
+    // firing
+    const wantFire = input.mouse.down && (w.auto || input.mouse.justDown);
+    if (wantFire) this.tryFire();
+  }
+
+  updateBots(dt) {
+    // flow field toward player
+    this.flowT -= dt;
+    if (this.flowT <= 0 && this.player.alive) {
+      this.flow.compute(this.player.x, this.player.y);
+      this.flowT = 0.35;
+    }
+    for (const bot of this.bots) this.updateBot(bot, dt);
+    // gentle separation
+    for (let i = 0; i < this.bots.length; i++) {
+      for (let j = i + 1; j < this.bots.length; j++) {
+        const a = this.bots[i], b = this.bots[j];
+        if (!a.alive || !b.alive) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+        if (d > 0 && d < 30) {
+          const push = (30 - d) / 2;
+          const nx = dx / d * push, ny = dy / d * push;
+          if (!CS.collidesWall(a.x - nx, a.y - ny, a.r)) { a.sprite.x -= nx; a.sprite.y -= ny; }
+          if (!CS.collidesWall(b.x + nx, b.y + ny, b.r)) { b.sprite.x += nx; b.sprite.y += ny; }
+        }
+      }
+    }
+  }
+
+  updateBot(bot, dt) {
+    bot.x = bot.sprite.x; bot.y = bot.sprite.y;
+    if (!bot.alive) {
+      if (bot.dying > 0) {
+        bot.dying -= dt;
+        bot.sprite.rotation += bot.deathSpin * dt;
+        bot.sprite.setAlpha(Math.max(0, bot.dying / 0.45));
+        if (bot.dying <= 0) { bot.sprite.setVisible(false); bot.shadow.setVisible(false); }
+      }
+      bot.respawnT -= dt;
+      if (bot.respawnT <= 0) this.respawn(bot);
+      return;
+    }
+    bot.invuln = Math.max(0, bot.invuln - dt);
+    bot.fireCd = Math.max(0, bot.fireCd - dt);
+    if (bot.botReloadT > 0) {
+      bot.botReloadT -= dt;
+      if (bot.botReloadT <= 0) bot.botMag = CS.BOT_RIFLE.mag;
+    }
+
+    const p = this.player;
+    const distP = Math.hypot(p.x - bot.x, p.y - bot.y);
+    const los = p.alive && distP < 720 && !CS.segmentBlocked(bot.x, bot.y, p.x, p.y);
+
+    if (los) {
+      bot.memoryT = 5;
+      bot.lastKnown = { x: p.x, y: p.y };
+      if (bot.state !== 'attack') {
+        bot.state = 'attack';
+        bot.reactionT = 0.25 + Math.random() * 0.35;
+      }
+    } else {
+      bot.memoryT -= dt;
+      if (bot.state === 'attack' && bot.memoryT <= 0) bot.state = 'hunt';
+    }
+
+    let tvx = 0, tvy = 0;
+    if (bot.state === 'attack' && los) {
+      // ---- combat: face player with error, strafe, keep range, burst fire ----
+      // smooth aim with target leading
+      const R = CS.BOT_RIFLE;
+      const leadT = distP / R.bulletSpeed * 0.6;
+      const desired = Math.atan2(p.y + p.sprite.body.velocity.y * leadT - bot.y, p.x + p.sprite.body.velocity.x * leadT - bot.x)
+        + Math.sin(this.elapsed * 3 + bot.phase) * 0.07 * (1 - bot.accuracy * 0.5)
+        + (Math.random() - 0.5) * 0.05 * (1 - bot.accuracy);
+      bot.aimAngle += CS.angleDiff(desired, bot.aimAngle) * (1 - Math.exp(-9 * dt));
+      bot.angle = bot.aimAngle;
+      bot.strafeT -= dt;
+      if (bot.strafeT <= 0) { bot.strafeDir *= -1; bot.strafeT = 0.7 + Math.random() * 0.8; }
+      const perp = bot.angle + Math.PI / 2 * bot.strafeDir;
+      let radial = 0;
+      if (bot.suppressedT > 0) { bot.suppressedT -= dt; radial = -1; } // retreat under fire
+      else if (distP < 190 || (bot.hp < 40 && distP < 300)) radial = -1;
+      else if (distP > 430) radial = 1;
+      let dx = Math.cos(perp) * 0.85 + Math.cos(bot.angle) * radial;
+      let dy = Math.sin(perp) * 0.85 + Math.sin(bot.angle) * radial;
+      const dl = Math.hypot(dx, dy) || 1;
+      tvx = dx / dl * bot.speed * 0.75; tvy = dy / dl * bot.speed * 0.75;
+
+      bot.reactionT -= dt; bot.burstPauseT -= dt;
+      if (bot.reactionT <= 0 && bot.burstPauseT <= 0 && bot.botReloadT <= 0) {
+        if (bot.botMag <= 0) bot.botReloadT = CS.BOT_RIFLE.reloadTime;
+        else if (bot.fireCd <= 0) {
+          this.botFire(bot, distP);
+          bot.burstLeft--;
+          if (bot.burstLeft <= 0) { bot.burstPauseT = 0.5 + Math.random() * 0.7; bot.burstLeft = 3 + Math.floor(Math.random() * 4); }
+        }
+      }
+    } else {
+      // ---- navigation ----
+      let target = null;
+      if (bot.memoryT > 0 && p.alive) target = { x: p.x, y: p.y, isPlayer: true };
+      else if (bot.lastKnown) target = { x: bot.lastKnown.x, y: bot.lastKnown.y, isPlayer: false };
+
+      let dx = 0, dy = 0;
+      if (target) {
+        const td = Math.hypot(target.x - bot.x, target.y - bot.y);
+        if (!target.isPlayer && td < 40) { bot.lastKnown = null; bot.scanning = 1 + Math.random(); bot.scanBase = bot.angle; }
+        else if (target.isPlayer) {
+          const dir = this.flow.direction(bot.x, bot.y);
+          if (dir) { dx = dir.x; dy = dir.y; }
+          else { dx = (target.x - bot.x) / (td || 1); dy = (target.y - bot.y) / (td || 1); }
+        } else { dx = (target.x - bot.x) / (td || 1); dy = (target.y - bot.y) / (td || 1); }
+      } else {
+        if (bot.scanning > 0) {
+          // idle scan: sweep gaze, hold position
+          bot.scanning -= dt;
+          bot.angle = bot.scanBase + Math.sin(this.elapsed * 2 + bot.phase) * 0.7;
+        } else {
+          bot.patrolT -= dt;
+          if (!bot.patrolTarget || bot.patrolT <= 0) {
+            const sp = CS.Spawns[Math.floor(Math.random() * CS.Spawns.length)];
+            bot.patrolTarget = { x: sp[0], y: sp[1] };
+            bot.patrolT = 5;
+          }
+          const td = Math.hypot(bot.patrolTarget.x - bot.x, bot.patrolTarget.y - bot.y);
+          if (td < 40) {
+            bot.patrolTarget = null;
+            bot.scanning = 1.5 + Math.random() * 2;
+            bot.scanBase = bot.angle;
+          } else { dx = (bot.patrolTarget.x - bot.x) / td; dy = (bot.patrolTarget.y - bot.y) / td; }
+        }
+      }
+      if (dx || dy) {
+        bot.angle = Math.atan2(dy, dx);
+        tvx = dx * bot.speed * 0.8; tvy = dy * bot.speed * 0.8;
+        // stuck detection -> sidestep
+        const spd = Math.hypot(bot.sprite.body.velocity.x, bot.sprite.body.velocity.y);
+        if (spd < 12) {
+          bot.stuckT += dt;
+          if (bot.stuckT > 0.5) {
+            bot.strafeDir *= -1;
+            const px = -dy * bot.strafeDir, py = dx * bot.strafeDir;
+            tvx = px * bot.speed; tvy = py * bot.speed;
+            bot.patrolTarget = null; bot.stuckT = 0;
+          }
+        } else bot.stuckT = 0;
+      }
+    }
+
+    const k = 1 - Math.exp(-10 * dt);
+    bot.sprite.setVelocity(
+      bot.sprite.body.velocity.x + (tvx - bot.sprite.body.velocity.x) * k,
+      bot.sprite.body.velocity.y + (tvy - bot.sprite.body.velocity.y) * k
+    );
+    bot.sprite.setRotation(bot.angle);
+    bot.sprite.setAlpha(bot.invuln > 0 && Math.sin(this.elapsed * 18) > 0 ? 0.45 : 1);
+  }
+
+  botFire(bot, distP) {
+    const R = CS.BOT_RIFLE, p = this.player;
+    const pSpeed = Math.hypot(p.sprite.body.velocity.x, p.sprite.body.velocity.y);
+    const spread = R.spreadBase + (1 - bot.accuracy) * 0.14 + Math.min(1, pSpeed / p.speed) * 0.05 + distP / 720 * 0.03 + (bot.suppressedT > 0 ? 0.06 : 0);
+    const angle = bot.angle + (Math.random() * 2 - 1) * spread;
+    const mx = bot.x + Math.cos(bot.angle) * R.muzzle;
+    const my = bot.y + Math.sin(bot.angle) * R.muzzle;
+    this.bullets.push({
+      x: mx, y: my, px: mx, py: my,
+      vx: Math.cos(angle) * R.bulletSpeed, vy: Math.sin(angle) * R.bulletSpeed,
+      team: 'red', damage: R.damage * (bot.dmgMult || 1), life: 1.1,
+    });
+    bot.botMag--; bot.fireCd = R.interval;
+    this.flashes.push({ x: mx, y: my, angle: bot.angle, t: 0.06, max: 0.06, team: 'red' });
+    const pan = (bot.x - CS.WORLD_W / 2) / (CS.WORLD_W / 2);
+    CS.SFX.shot('bot', pan, Math.max(0.12, 0.8 - distP / 1000));
+    if (distP < 350) this.addTrauma(0.05 * (1 - distP / 350));
+  }
+
+  // ================= BULLETS =================
+  updateBullets(dt) {
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      b.px = b.x; b.py = b.y;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+      let bestT = 2, hitEntity = null;
+
+      for (const w of CS.Walls) {
+        const t = CS.segRect(b.px, b.py, b.x, b.y, w);
+        if (t >= 0 && t < bestT) bestT = t;
+      }
+      if (b.team === 'blue') {
+        for (const bot of this.bots) {
+          if (!bot.alive) continue;
+          const t = CS.segCircle(b.px, b.py, b.x, b.y, bot.x, bot.y, bot.r + 3);
+          if (t >= 0 && t < bestT) { bestT = t; hitEntity = bot; }
+        }
+      } else if (this.player.alive) {
+        const t = CS.segCircle(b.px, b.py, b.x, b.y, this.player.x, this.player.y, this.player.r + 3);
+        if (t >= 0 && t < bestT) { bestT = t; hitEntity = this.player; }
+      }
+
+      if (bestT <= 1) {
+        const hx = b.px + (b.x - b.px) * bestT, hy = b.py + (b.y - b.py) * bestT;
+        if (hitEntity) {
+          const hitAngle = hitEntity === this.player ? Math.atan2(-b.vy, -b.vx) : null;
+          this.damageEntity(hitEntity, b.damage, b.team, b.team === 'blue' ? this.player : null, hx, hy, hitAngle, Math.atan2(b.vy, b.vx));
+        } else {
+          this.addDecal('bullethole', hx, hy, 20, 0.8 + Math.random() * 0.4, 0.9);
+          for (let k = 0; k < 3; k++) {
+            this.particles.push({ type: 'spark', x: hx, y: hy, vx: (Math.random() - 0.5) * 220, vy: (Math.random() - 0.5) * 220, life: 0.18, maxLife: 0.18, size: 1.6, friction: 0.85, color: 0xffd970 });
+          }
+        }
+        this.bullets.splice(i, 1);
+      } else if (b.life <= 0 || b.x < 0 || b.x > CS.WORLD_W || b.y < 0 || b.y > CS.WORLD_H) {
+        this.bullets.splice(i, 1);
+      }
+    }
+  }
+
+  // ================= DAMAGE =================
+  damageEntity(e, dmg, attackerTeam, attacker, hx, hy, hitAngle, sprayAngle) {
+    if (!e.alive || e.invuln > 0) return;
+    e.hp -= dmg;
+    if (e !== this.player) e.suppressedT = 1.2;
+    const hx2 = hx != null ? hx : e.x, hy2 = hy != null ? hy : e.y;
+    const baseAngle = sprayAngle != null ? sprayAngle : Math.random() * Math.PI * 2;
+    for (let i = 0; i < 7; i++) {
+      const a = baseAngle + (Math.random() - 0.5) * 1.7;
+      const sp = 60 + Math.random() * 200, L = 0.25 + Math.random() * 0.25;
+      this.particles.push({ type: 'blood', x: hx2, y: hy2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: L, maxLife: L, size: 2 + Math.random() * 1.5, friction: 0.86, color: 0xb02020, stain: true });
+    }
+    if (e === this.player) {
+      CS.SFX.hurt();
+      this.addTrauma(0.35);
+      this.vignetteFlash = 1;
+      this.damageIndicators.push({ x: e.x, y: e.y, t: 0.7, max: 0.7, angle: hitAngle != null ? hitAngle : Math.random() * Math.PI * 2 });
+    } else if (attacker === this.player) {
+      this.hitmarkerT = 0.12;
+      CS.SFX.hitmarker();
+    }
+    if (e.hp <= 0) this.killEntity(e, attacker, sprayAngle);
+  }
+
+  killEntity(e, attacker, sprayAngle) {
+    e.alive = false; e.hp = 0; e.deaths++; e.respawnT = 3;
+    e.dying = 0.45; e.deathSpin = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 4);
+    e.sprite.setVelocity(0, 0);
+    if (e.sprite.body) e.sprite.body.enable = false;
+    if (e.nameText) e.nameText.setVisible(false);
+    if (e.aura) e.aura.setVisible(false);
+    // corpse remains on the floor
+    if (e.team === 'red') {
+      const corpse = this.add.image(e.x, e.y, 'soldier_red_m4').setDepth(6).setAlpha(0.45)
+        .setTint(0x776666).setRotation(Math.random() * Math.PI * 2);
+      this.corpses.push(corpse);
+      if (this.corpses.length > 10) { const old = this.corpses.shift(); old.destroy(); }
+    }
+    // blood pool + directional spatter
+    this.addDecal('blood' + Math.floor(Math.random() * 3), e.x, e.y, 5, 1.4 + Math.random() * 0.6, 0.9);
+    const baseAngle = sprayAngle != null ? sprayAngle : Math.random() * Math.PI * 2;
+    for (let i = 0; i < 22; i++) {
+      const a = i < 12 ? baseAngle + (Math.random() - 0.5) * 1.4 : Math.random() * Math.PI * 2;
+      const sp = 60 + Math.random() * 240, L = 0.3 + Math.random() * 0.35;
+      this.particles.push({ type: 'blood', x: e.x, y: e.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: L, maxLife: L, size: 2 + Math.random() * 2, friction: 0.86, color: 0xa01818, stain: true });
+    }
+    for (let i = 0; i < 4; i++) this.stampStain(e.x + (Math.random() - 0.5) * 36, e.y + (Math.random() - 0.5) * 36, 0.5 + Math.random() * 0.5, 0.55);
+    // spatter onto nearby walls + drips
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const hit = CS.rayWall(e.x, e.y, a, 70);
+      if (hit.wall) {
+        this.stampStain(hit.x, hit.y, 0.45, 0.5, true, 1.8);
+        if (Math.random() < 0.4) this.particles.push({ type: 'drip', x: hit.x, y: hit.y, vx: 0, vy: 8, life: 2, maxLife: 2, stampT: 0 });
+      }
+    }
+    CS.SFX.death();
+    if (e.team === 'red') {
+      this.scoreBlue++;
+      if (attacker === this.player) this.player.kills++;
+      this.addFeed('blue', attacker === this.player ? 'YOU' : (attacker ? attacker.name : 'BLUE'), 'red', e.name);
+      if (Math.hypot(e.x - this.player.x, e.y - this.player.y) < 450) this.addTrauma(e.elite ? 0.2 : 0.1);
+    } else {
+      this.scoreRed++;
+      this.addFeed('red', attacker ? attacker.name : 'HOSTILE', 'blue', 'YOU');
+      this.addTrauma(0.5);
+      this.vignetteFlash = 1;
+    }
+    if (this.scoreBlue >= 10 || this.scoreRed >= 10) this.endGame(this.scoreBlue >= 10);
+    this.updateHUD();
+  }
+
+  respawn(e) {
+    let x, y;
+    if (e === this.player) { x = CS.PLAYER_SPAWN.x; y = CS.PLAYER_SPAWN.y; }
+    else {
+      // farthest spawn from player
+      let best = -1;
+      for (const sp of CS.Spawns) {
+        const d = Math.hypot(sp[0] - this.player.x, sp[1] - this.player.y);
+        if (d > best && !CS.collidesWall(sp[0], sp[1], e.r)) { best = d; x = sp[0]; y = sp[1]; }
+      }
+      if (x == null) { x = CS.Spawns[0][0]; y = CS.Spawns[0][1]; }
+      e.botMag = CS.BOT_RIFLE.mag; e.botReloadT = 0;
+      e.state = 'hunt'; e.memoryT = 0; e.lastKnown = null;
+      if (e.elite) { e.hp = e.maxHp; }
+    }
+    e.sprite.setPosition(x, y);
+    e.sprite.setVelocity(0, 0);
+    if (e.sprite.body) e.sprite.body.enable = true;
+    e.dying = 0;
+    e.x = x; e.y = y;
+    e.hp = e.maxHp; e.alive = true; e.invuln = 2;
+    if (e === this.player) {
+      e.loadouts = { 1: { ammo: 30, reserve: 120 }, 2: { ammo: 7, reserve: 35 } };
+      e.weaponSlot = 1; this.applyLoadout(e);
+      e.sprite.setTexture('soldier_blue_m4');
+      e.bloom = 0; e.reloading = false; e.grenades = 2;
+    }
+    e.sprite.setVisible(true); e.shadow.setVisible(true);
+    e.sprite.setAlpha(1);
+  }
+
+  // ================= PARTICLES & DECALS =================
+  updateParticles(dt) {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      if (p.type === 'drip') {
+        p.vy += 220 * dt; p.y += p.vy * dt; p.life -= dt; p.stampT -= dt;
+        if (p.stampT <= 0) { p.stampT = 0.12; this.stampStain(p.x, p.y, 0.16, 0.35, true); }
+        const inWall = CS.Walls.some(w => p.x > w.x && p.x < w.x + w.w && p.y > w.y && p.y < w.y + w.h);
+        if (!inWall || p.life <= 0) {
+          if (!inWall) this.stampStain(p.x, p.y, 0.3, 0.5);
+          this.particles.splice(i, 1);
+        }
+        continue;
+      }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      const f = Math.pow(p.friction || 0.9, dt * 60);
+      p.vx *= f; p.vy *= f;
+      p.life -= dt;
+      if (p.life <= 0) {
+        if (p.type === 'blood' && p.stain) this.stampStain(p.x, p.y, 0.22 + Math.random() * 0.18, 0.45 + Math.random() * 0.25);
+        this.particles.splice(i, 1);
+      }
+    }
+    if (this.particles.length > 500) this.particles.splice(0, this.particles.length - 500);
+  }
+
+  stampStain(x, y, scale, alpha, forceWall = false, aspect = 1) {
+    let depth = 5;
+    if (forceWall || CS.Walls.some(w => x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h)) depth = 22;
+    const img = this.add.image(x, y, 'stain').setDepth(depth)
+      .setScale(scale * aspect, scale).setAlpha(alpha).setRotation(Math.random() * Math.PI * 2);
+    this.bloodDecals.push(img);
+    if (this.bloodDecals.length > 220) { const old = this.bloodDecals.shift(); old.destroy(); }
+  }
+
+  updateMotes(dt) {
+    for (const h of this.haze) {
+      h.x += h.vx * dt; h.y += h.vy * dt;
+      if (h.x < -h.r) h.x = CS.WORLD_W + h.r; if (h.x > CS.WORLD_W + h.r) h.x = -h.r;
+      if (h.y < -h.r) h.y = CS.WORLD_H + h.r; if (h.y > CS.WORLD_H + h.r) h.y = -h.r;
+    }
+    for (const m of this.motes) {
+      m.x += (m.vx + Math.sin(this.elapsed * 0.7 + m.phase) * 3) * dt;
+      m.y += m.vy * dt;
+      if (m.x < 0) m.x += CS.WORLD_W; if (m.x > CS.WORLD_W) m.x -= CS.WORLD_W;
+      if (m.y < 0) m.y += CS.WORLD_H; if (m.y > CS.WORLD_H) m.y -= CS.WORLD_H;
+    }
+  }
+
+  addDecal(key, x, y, depth, scale, alpha) {
+    const img = this.add.image(x, y, key).setDepth(depth).setScale(scale).setAlpha(alpha).setRotation(Math.random() * Math.PI * 2);
+    this.decals.push(img);
+    if (this.decals.length > 140) { const old = this.decals.shift(); old.destroy(); }
+  }
+
+  // ================= VISUALS =================
+  addTrauma(v) { this.trauma = Math.min(1, this.trauma + v); }
+
+  updateVisuals(dt) {
+    const p = this.player;
+    p.x = p.sprite.x; p.y = p.sprite.y;
+    p.shadow.setPosition(p.x, p.y + 6);
+    p.shadow.setVisible(p.alive || p.dying > 0);
+
+    // player aura + motion trail
+    this.playerAura.setPosition(p.x, p.y);
+    this.playerAura.setVisible(p.alive);
+    this.playerAura.setAlpha(0.20 + 0.06 * Math.sin(this.elapsed * 3));
+    this.playerAura.setScale(1.25 + 0.05 * Math.sin(this.elapsed * 2));
+    for (let i = 0; i < this.trailImgs.length; i++) {
+      const img = this.trailImgs[i], e = this.trailHist[i];
+      if (e && p.alive) {
+        img.setTexture(e.tex).setPosition(e.x, e.y).setRotation(e.angle)
+          .setAlpha(0.20 * (1 - i / this.trailImgs.length)).setVisible(true);
+      } else img.setVisible(false);
+    }
+
+    // bot visibility: only inside the vision polygon, or briefly revealed by the muzzle flash
+    const flashF = this.muzzleIllum > 0 ? this.muzzleIllum / this.muzzleIllumMax : 0;
+    const flashR = this.muzzleIllumR * flashF;
+    for (const bot of this.bots) {
+      bot.x = bot.sprite.x; bot.y = bot.sprite.y;
+      bot.shadow.setPosition(bot.x, bot.y + 6);
+      if (bot.nameText) bot.nameText.setPosition(bot.x, bot.y - 30);
+      if (bot.aura) {
+        bot.aura.setPosition(bot.x, bot.y);
+        bot.aura.setAlpha(0.32 + 0.12 * Math.sin(this.elapsed * 4 + bot.phase));
+      }
+      const inFlash = flashF > 0 && Math.hypot(bot.x - p.x, bot.y - p.y) < flashR;
+      const visible = (bot.alive || bot.dying > 0) && (this.vis.contains(bot.x, bot.y) || inFlash);
+      bot.sprite.setVisible(visible);
+      bot.shadow.setVisible(visible);
+      if (bot.nameText) bot.nameText.setVisible(visible);
+      if (bot.aura) bot.aura.setVisible(visible && bot.alive);
+    }
+
+    // hp bars
+    const g = this.hpGfx;
+    g.clear();
+    const drawBar = (e, color) => {
+      if (!e.alive) return;
+      const w = 34, h = 4, x = e.x - w / 2, y = e.y - e.r - 14;
+      g.fillStyle(0x000000, 0.6); g.fillRect(x, y, w, h);
+      g.fillStyle(color, 1); g.fillRect(x, y, w * Math.max(0, e.hp / e.maxHp), h);
+    };
+    if (p.alive) drawBar(p, 0x4da6ff);
+    for (const bot of this.bots) {
+      if (bot.alive && bot.sprite.visible) drawBar(bot, bot.elite ? 0xffd970 : 0xff4d4d);
+    }
+
+    // particles + ambient dust motes
+    const v = this.vfxGfx;
+    v.clear();
+    for (const pt of this.particles) {
+      const a = Math.max(0, pt.life / pt.maxLife);
+      if (pt.type === 'spark') {
+        v.lineStyle(pt.size, pt.color, a);
+        v.beginPath(); v.moveTo(pt.x, pt.y); v.lineTo(pt.x - pt.vx * 0.02, pt.y - pt.vy * 0.02); v.strokePath();
+      } else if (pt.type === 'shell') {
+        v.fillStyle(0xc8a24a, a); v.fillRect(pt.x - 1.5, pt.y - 1, 3, 2);
+      } else if (pt.type === 'dust') {
+        v.fillStyle(0x8a948a, a * 0.25); v.fillCircle(pt.x, pt.y, pt.size * (2 - a));
+      } else { // blood
+        v.fillStyle(pt.color, a);
+        v.fillCircle(pt.x, pt.y, pt.size);
+      }
+    }
+    for (const m of this.motes) {
+      v.fillStyle(0xaab5aa, 0.08 + 0.05 * Math.sin(this.elapsed * 2 + m.phase));
+      v.fillCircle(m.x, m.y, m.size);
+    }
+
+    // natural trauma-based screen shake (smooth noise, slight rotation)
+    this.trauma = Math.max(0, this.trauma - dt * 0.9);
+    if (this.trauma > 0.002) {
+      const t = this.elapsed, amp = this.trauma * this.trauma * 16;
+      const ox = amp * (Math.sin(t * 37) + 0.5 * Math.sin(t * 23 + 1.7)) / 1.5;
+      const oy = amp * (Math.sin(t * 41 + 2.1) + 0.5 * Math.sin(t * 29)) / 1.5;
+      const rot = amp * 0.05 * Math.sin(t * 33);
+      this.ui.stage.style.transform = `translate(${ox.toFixed(2)}px, ${oy.toFixed(2)}px) rotate(${rot.toFixed(3)}deg)`;
+    } else if (this.ui.stage.style.transform) {
+      this.ui.stage.style.transform = '';
+      this.trauma = 0;
+    }
+
+    // vignette: damage flash + low-hp pulse
+    this.vignetteFlash = Math.max(0, this.vignetteFlash - dt * 1.6);
+    const lowHp = p.alive && p.hp < 35 ? 0.22 + 0.12 * Math.sin(this.elapsed * 6) : 0;
+    this.ui.vignette.style.opacity = Math.max(this.vignetteFlash * 0.8, lowHp).toFixed(2);
+
+    // hitmarker
+    this.hitmarkerT = Math.max(0, this.hitmarkerT - dt);
+    this.ui.hitmarker.classList.toggle('show', this.hitmarkerT > 0);
+
+    // KIA note
+    if (this.state === 'playing' && !p.alive) {
+      this.ui.kia.classList.remove('hidden');
+      this.ui.kia.textContent = `KIA // REDEPLOYING IN ${Math.max(0, p.respawnT).toFixed(1)}`;
+    } else this.ui.kia.classList.add('hidden');
+  }
+
+  drawOverlay(dt) {
+    const p = this.player, ctx = this.octx;
+    this.vis.compute(p.x, p.y, p.angle, !p.alive);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, CS.WORLD_W, CS.WORLD_H);
+    // darkness
+    ctx.fillStyle = 'rgba(2, 5, 2, 0.87)';
+    ctx.fillRect(0, 0, CS.WORLD_W, CS.WORLD_H);
+    // erase visibility polygon in soft layers (subtle optics flicker on core)
+    ctx.globalCompositeOperation = 'destination-out';
+    const flicker = 0.97 + 0.03 * Math.sin(this.elapsed * 23);
+    const layers = [
+      [1.16, 0.04], [1.12, 0.06], [1.09, 0.09], [1.065, 0.13],
+      [1.045, 0.18], [1.025, 0.26], [1.012, 0.40], [0.99, flicker],
+    ];
+    for (const [scale, alpha] of layers) {
+      const pts = this.vis.scaledPoints(scale);
+      ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // muzzle flash: brief 360° illumination around the player (reveals area behind)
+    if (this.muzzleIllum > 0) {
+      const f = this.muzzleIllum / this.muzzleIllumMax;
+      const r = this.muzzleIllumR * (0.35 + 0.65 * f);
+      const a = 0.92 * f * f;
+      const mg = ctx.createRadialGradient(p.x, p.y, 20, p.x, p.y, r);
+      mg.addColorStop(0, `rgba(0,0,0,${a})`);
+      mg.addColorStop(0.65, `rgba(0,0,0,${a * 0.6})`);
+      mg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    // light falloff inside the cone (darken far end smoothly)
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.save();
+    const core = this.vis.scaledPoints(0.99);
+    ctx.beginPath();
+    ctx.moveTo(core[0].x, core[0].y);
+    for (let i = 1; i < core.length; i++) ctx.lineTo(core[i].x, core[i].y);
+    ctx.closePath();
+    ctx.clip();
+    const lg = ctx.createRadialGradient(p.x, p.y, 60, p.x, p.y, this.vis.coneRange);
+    lg.addColorStop(0, 'rgba(2,5,2,0)');
+    lg.addColorStop(0.65, 'rgba(2,5,2,0.06)');
+    lg.addColorStop(1, 'rgba(2,5,2,0.32)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, 0, CS.WORLD_W, CS.WORLD_H);
+    ctx.restore();
+
+    // drifting haze
+    for (const h of this.haze) {
+      const hg = ctx.createRadialGradient(h.x, h.y, 1, h.x, h.y, h.r);
+      hg.addColorStop(0, 'rgba(80,100,80,0.035)');
+      hg.addColorStop(1, 'rgba(80,100,80,0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    // optics glow around player
+    const og = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 190);
+    og.addColorStop(0, 'rgba(90,140,110,0.10)');
+    og.addColorStop(1, 'rgba(90,140,110,0)');
+    ctx.fillStyle = og;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 190, 0, Math.PI * 2); ctx.fill();
+    // bullet tracers (visible even in darkness)
+    for (const b of this.bullets) {
+      ctx.strokeStyle = b.team === 'blue' ? 'rgba(120,180,255,0.9)' : 'rgba(255,110,110,0.9)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(b.px, b.py); ctx.lineTo(b.x, b.y); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(b.px, b.py); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    // muzzle flashes
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const f = this.flashes[i];
+      f.t -= dt;
+      if (f.t <= 0) { this.flashes.splice(i, 1); continue; }
+      const a = f.t / f.max;
+      const r = 16 + 26 * a;
+      const grad = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, r);
+      const col = f.team === 'blue' ? '160,200,255' : '255,180,140';
+      grad.addColorStop(0, `rgba(255,255,230,${0.9 * a})`);
+      grad.addColorStop(0.4, `rgba(${col},${0.55 * a})`);
+      grad.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = `rgba(255,240,200,${0.8 * a})`; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(f.x, f.y); ctx.lineTo(f.x + Math.cos(f.angle) * 34 * a, f.y + Math.sin(f.angle) * 34 * a);
+      ctx.stroke();
+    }
+    // explosion flashes
+    for (let i = this.blasts.length - 1; i >= 0; i--) {
+      const b = this.blasts[i];
+      b.t -= dt;
+      if (b.t <= 0) { this.blasts.splice(i, 1); continue; }
+      const a = b.t / b.max;
+      const r = 50 + 70 * (1 - a);
+      const grad = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, r);
+      grad.addColorStop(0, `rgba(255,240,200,${a})`);
+      grad.addColorStop(0.35, `rgba(255,160,60,${0.7 * a})`);
+      grad.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    // knife swings
+    for (let i = this.swings.length - 1; i >= 0; i--) {
+      const s = this.swings[i];
+      s.t -= dt;
+      if (s.t <= 0) { this.swings.splice(i, 1); continue; }
+      const a = s.t / s.max;
+      ctx.strokeStyle = `rgba(230,240,255,${0.7 * a})`; ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 44, s.angle - 0.9 + (1 - a) * 0.6, s.angle + 0.9 + (1 - a) * 0.6);
+      ctx.stroke();
+    }
+    // damage direction indicators
+    for (let i = this.damageIndicators.length - 1; i >= 0; i--) {
+      const d = this.damageIndicators[i];
+      d.t -= dt;
+      if (d.t <= 0) { this.damageIndicators.splice(i, 1); continue; }
+      const a = d.t / d.max;
+      // arc segment pointing toward the attacker
+      ctx.strokeStyle = `rgba(255,60,60,${0.85 * a})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, 235, d.angle - 0.24, d.angle + 0.24);
+      ctx.stroke();
+      // chevron at the arc
+      const x = d.x + Math.cos(d.angle) * 258, y = d.y + Math.sin(d.angle) * 258;
+      ctx.fillStyle = `rgba(255,70,70,${0.95 * a})`;
+      ctx.save();
+      ctx.translate(x, y); ctx.rotate(d.angle);
+      ctx.beginPath(); ctx.moveTo(20, 0); ctx.lineTo(-10, -13); ctx.lineTo(-10, 13); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // grenades in flight / landed (always visible)
+    for (const gr of this.grenadeList) {
+      // shadow on ground
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath(); ctx.ellipse(gr.x, gr.y + 3, 5, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+      const blink = gr.state === 'landed' && gr.fuse < 0.3 && Math.sin(gr.fuse * 50) > 0;
+      ctx.globalAlpha = blink ? 0.25 : 1;
+      ctx.drawImage(this.textures.get('grenade').getSourceImage(), gr.x - 7, gr.y - gr.z - 7);
+      ctx.globalAlpha = 1;
+      if (blink) {
+        ctx.fillStyle = 'rgba(255,60,60,0.9)';
+        ctx.beginPath(); ctx.arc(gr.x, gr.y - 4, 2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // grenade targeting UI (cursor area selection)
+    if (this.targeting) {
+      const t = this.getGrenadeTarget();
+      const has = this.player.grenades > 0;
+      const col = has ? '255,176,0' : '255,60,60';
+      // range circle
+      ctx.strokeStyle = `rgba(${col},0.15)`; ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 8]);
+      ctx.beginPath(); ctx.arc(this.player.x, this.player.y, 480, 0, Math.PI * 2); ctx.stroke();
+      // line to target
+      ctx.strokeStyle = `rgba(${col},0.35)`;
+      ctx.beginPath(); ctx.moveTo(this.player.x, this.player.y); ctx.lineTo(t.x, t.y); ctx.stroke();
+      // target area circle
+      ctx.setLineDash([7, 6]); ctx.lineWidth = 2;
+      ctx.strokeStyle = `rgba(${col},0.85)`;
+      ctx.beginPath(); ctx.arc(t.x, t.y, 95, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = `rgba(${col},0.08)`;
+      ctx.beginPath(); ctx.arc(t.x, t.y, 95, 0, Math.PI * 2); ctx.fill();
+      // center cross
+      ctx.strokeStyle = `rgba(${col},0.9)`; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(t.x - 8, t.y); ctx.lineTo(t.x + 8, t.y);
+      ctx.moveTo(t.x, t.y - 8); ctx.lineTo(t.x, t.y + 8);
+      ctx.stroke();
+    }
+  }
+
+  // ================= HUD =================
+  updateHUD() {
+    const p = this.player, w = CS.Weapons[p.weaponSlot], ui = this.ui;
+    ui.hp.textContent = Math.max(0, Math.ceil(p.hp));
+    ui.hpFill.style.width = Math.max(0, p.hp) + '%';
+    ui.hpFill.style.background = p.hp > 50 ? 'var(--phosphor)' : p.hp > 25 ? 'var(--amber)' : 'var(--red)';
+    ui.ammo.textContent = p.reloading ? 'RELOADING...' : w.melee ? '—' : `${p.ammo} / ${p.reserve}`;
+    ui.weaponName.textContent = w.name;
+    ui.grenadePips.textContent = '●'.repeat(p.grenades) + '○'.repeat(Math.max(0, 2 - p.grenades));
+    ui.grenadeInfo.style.color = p.grenades > 0 ? 'var(--amber)' : 'var(--red)';
+    ui.hpStatus.textContent = !p.alive ? 'KIA' : p.hp > 60 ? 'STABLE' : p.hp > 30 ? 'WOUNDED' : 'CRITICAL';
+    ui.hpStatus.style.color = !p.alive || p.hp <= 30 ? 'var(--red)' : p.hp <= 60 ? 'var(--amber)' : 'var(--phosphor-dim)';
+    // ammo magazine pips
+    const pipKey = `${p.weaponSlot}:${p.ammo}`;
+    if (pipKey !== this._pipKey) {
+      this._pipKey = pipKey;
+      ui.ammoPips.innerHTML = '';
+      if (!w.melee) {
+        for (let i = 0; i < w.mag; i++) {
+          const s = document.createElement('span');
+          s.className = 'pip' + (i >= p.ammo ? ' spent' : '');
+          ui.ammoPips.appendChild(s);
+        }
+      }
+    }
+    ui.reloadBar.style.display = p.reloading ? 'block' : 'none';
+    if (p.reloading) ui.reloadFill.style.width = (100 * (1 - p.reloadT / w.reloadTime)) + '%';
+    ui.scoreProgressFill.style.width = (this.scoreBlue * 10) + '%';
+    ui.slots.forEach(s => s.classList.toggle('active', +s.dataset.slot === p.weaponSlot));
+    ui.scoreBlue.textContent = this.scoreBlue;
+    ui.scoreRed.textContent = this.scoreRed;
+    ui.bots.textContent = this.bots.filter(b => b.alive).length;
+
+    // dynamic crosshair gap from spread
+    const gap = 5 + this.currentSpread() * 620;
+    ui.chT.style.top = (-gap - 8) + 'px';
+    ui.chB.style.top = gap + 'px';
+    ui.chL.style.left = (-gap - 8) + 'px';
+    ui.chR.style.left = gap + 'px';
+  }
+
+  togglePause() {
+    if (this.state === 'playing') {
+      this.state = 'paused';
+      CS.Input.mouse.down = false; CS.Input.mouse.justDown = false;
+      document.getElementById('pause-screen').classList.remove('hidden');
+    } else if (this.state === 'paused') {
+      this.state = 'playing';
+      document.getElementById('pause-screen').classList.add('hidden');
+    }
+  }
+
+  addFeed(c1, n1, c2, n2) {
+    const div = document.createElement('div');
+    div.innerHTML = `<span class="k-${c1}">${n1}</span> ▸ <span class="k-${c2}">${n2}</span>`;
+    this.ui.feed.prepend(div);
+    setTimeout(() => div.remove(), 4000);
+    while (this.ui.feed.children.length > 5) this.ui.feed.lastChild.remove();
+  }
+};
