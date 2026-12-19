@@ -51,6 +51,14 @@ CS.Spawns = [
 ];
 CS.PLAYER_SPAWN = { x: 90, y: 560 };
 
+/* Match settings (start screen) + bot difficulty presets */
+CS.Settings = { blueBots: 1, redBots: 4, difficulty: 'normal' };
+CS.DIFFICULTY = {
+  easy:   { aim: 0.45, reaction: 1.8, dmg: 0.7, speed: 0.85, burst: 1.35, detect: 0.8 },
+  normal: { aim: 1, reaction: 1, dmg: 1, speed: 1, burst: 1, detect: 1 },
+  hard:   { aim: 1.5, reaction: 0.55, dmg: 1.25, speed: 1.15, burst: 0.8, detect: 1.2 },
+};
+
 /* circle vs rect */
 CS.circleRect = function (cx, cy, r, rect) {
   const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));

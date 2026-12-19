@@ -74,6 +74,24 @@
       <span class="key">SHIFT</span><span class="desc">Stealth walk (quiet)</span>
       <span class="key">ESC</span><span class="desc">Pause</span>
     </div>
+    <div id="settings">
+      <div class="set-row">
+        <span class="set-label">BLUE BOTS</span>
+        <input id="set-blue" type="number" min="0" max="5" value="1">
+      </div>
+      <div class="set-row">
+        <span class="set-label">RED BOTS</span>
+        <input id="set-red" type="number" min="0" max="7" value="4">
+      </div>
+      <div class="set-row">
+        <span class="set-label">DIFFICULTY</span>
+        <select id="set-diff">
+          <option value="easy">EASY</option>
+          <option value="normal" selected>NORMAL</option>
+          <option value="hard">HARD</option>
+        </select>
+      </div>
+    </div>
     <button class="btn" id="start-btn">DEPLOY</button>
     <div class="sub blink" style="margin-top:24px;font-size:12px">You only see what your optics cover // First to 10 frags</div>
   </div>
@@ -82,6 +100,7 @@
     <h1 id="end-title">VICTORY</h1>
     <div id="end-stats"></div>
     <button class="btn" id="restart-btn">REDEPLOY</button>
+    <button class="btn" id="end-settings-btn" style="background:var(--amber)">SETTINGS</button>
   </div>
   <div class="overlay hidden" id="pause-screen">
     <h1>PAUSED</h1>

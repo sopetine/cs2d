@@ -97,13 +97,23 @@ window.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('blur', () => { input.keys = {}; input.mouse.down = false; });
 
   // ---- UI buttons ----
+  function readSettings() {
+    CS.Settings.blueBots = Math.max(0, Math.min(5, parseInt(document.getElementById('set-blue').value) || 0));
+    CS.Settings.redBots = Math.max(0, Math.min(7, parseInt(document.getElementById('set-red').value) || 0));
+    CS.Settings.difficulty = document.getElementById('set-diff').value;
+  }
   document.getElementById('start-btn').addEventListener('click', () => {
+    readSettings();
     document.getElementById('start-screen').classList.add('hidden');
     CS.scene.startGame();
   });
   document.getElementById('restart-btn').addEventListener('click', () => {
     document.getElementById('end-screen').classList.add('hidden');
     CS.scene.startGame();
+  });
+  document.getElementById('end-settings-btn').addEventListener('click', () => {
+    document.getElementById('end-screen').classList.add('hidden');
+    document.getElementById('start-screen').classList.remove('hidden');
   });
   document.getElementById('resume-btn').addEventListener('click', () => CS.scene.togglePause());
   document.getElementById('pause-restart-btn').addEventListener('click', () => {

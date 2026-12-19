@@ -63,8 +63,6 @@ CS.MainScene = class extends Phaser.Scene {
     this.overlay = document.getElementById('fx-overlay');
     this.octx = this.overlay.getContext('2d');
     this.vis = new CS.Visibility();
-    this.flow = new CS.FlowField(32);
-    this.flowT = 0;
 
     // ---- input refs ----
     this.ui = {
@@ -108,6 +106,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.bullets = [];
     this.particles = [];
     this.flashes = [];
+    this.impactFlashes = [];
     this.blasts = [];
     this.grenadeList = [];
     this.swings = [];
@@ -137,7 +136,7 @@ CS.MainScene = class extends Phaser.Scene {
   resetGame() {
     this.scoreBlue = 0; this.scoreRed = 0;
     this.bullets.length = 0; this.particles.length = 0;
-    this.flashes.length = 0; this.blasts.length = 0; this.grenadeList.length = 0;
+    this.flashes.length = 0; this.blasts.length = 0; this.grenadeList.length = 0; this.impactFlashes.length = 0;
     this.swings.length = 0; this.damageIndicators.length = 0; this.muzzleIllum = 0;
     this.targeting = false; this.trauma = 0;
     this.trailHist.length = 0;
@@ -166,27 +165,36 @@ CS.MainScene = class extends Phaser.Scene {
       if (b.aura) b.aura.destroy();
     }
     this.bots = [];
-    const names = ['VIPER', 'GHOST', 'RAVEN', 'HAVOC'];
-    const eliteIdx = Math.floor(Math.random() * 4);
-    for (let i = 0; i < 4; i++) {
-      const sp = CS.Spawns[(i * 3 + 1) % CS.Spawns.length];
+    const diff = CS.DIFFICULTY[CS.Settings.difficulty] || CS.DIFFICULTY.normal;
+    const redNames = ['VIPER', 'GHOST', 'RAVEN', 'HAVOC', 'NOMAD', 'SPECTRE', 'ONYX'];
+    const blueNames = ['ALPHA', 'BRAVO', 'DELTA', 'ECHO', 'FOXTROT'];
+    const eliteIdx = CS.Settings.redBots > 0 ? Math.floor(Math.random() * CS.Settings.redBots) : -1;
+    const spawnBot = (team, i, name) => {
+      const sp = CS.Spawns[Math.floor(Math.random() * CS.Spawns.length)];
       const bot = CS.makeActor(this, {
-        x: sp[0], y: sp[1], team: 'red', name: names[i], speed: 150 + Math.random() * 40,
-        accuracy: 0.5 + Math.random() * 0.25,
+        x: sp[0], y: sp[1], team, name,
+        speed: (150 + Math.random() * 40) * diff.speed,
+        accuracy: Math.min(0.95, (0.5 + Math.random() * 0.25) * diff.aim),
       });
       this.physics.add.collider(bot.sprite, this.wallBodies);
-      bot.elite = i === eliteIdx;
-      bot.dmgMult = 1;
-      if (bot.elite) {
+      bot.dmgMult = diff.dmg;
+      bot.diff = diff;
+      bot.flow = new CS.FlowField(32);
+      bot.flowT = Math.random() * 0.4;
+      bot.target = null; bot.targetT = 0;
+      if (team === 'red' && i === eliteIdx) {
+        bot.elite = true;
         bot.maxHp = 150; bot.hp = 150;
-        bot.accuracy = Math.min(0.9, bot.accuracy + 0.12);
-        bot.dmgMult = 1.25;
+        bot.accuracy = Math.min(0.95, bot.accuracy + 0.12);
+        bot.dmgMult *= 1.25;
         bot.nameText.setText('★ ' + bot.name).setColor('#ffd970');
         bot.aura = this.add.image(bot.x, bot.y, 'glow').setDepth(24)
           .setBlendMode(Phaser.BlendModes.ADD).setTint(0xffd970).setScale(1.25).setAlpha(0.4);
       }
       this.bots.push(bot);
-    }
+    };
+    for (let i = 0; i < CS.Settings.redBots; i++) spawnBot('red', i, redNames[i % redNames.length]);
+    for (let i = 0; i < CS.Settings.blueBots; i++) spawnBot('blue', i, blueNames[i % blueNames.length]);
     this.updateHUD();
   }
 
@@ -278,13 +286,16 @@ CS.MainScene = class extends Phaser.Scene {
     this.bullets.push({
       x: mx, y: my, px: mx, py: my,
       vx: bdx / blen * w.bulletSpeed, vy: bdy / blen * w.bulletSpeed,
-      team: 'blue', damage: w.damage, life: 1.6,
+      team: 'blue', damage: w.damage, life: 1.6, owner: this.player,
       maxDist: blen, traveled: 0,
       aimX: aim.tx, aimY: aim.ty, disp: aim.disp,
     });
     p.ammo--; p.fireCd = w.interval;
     p.bloom = Math.min(w.bloomMax, p.bloom + w.bloomPerShot);
-    this.flashes.push({ x: mx, y: my, angle: p.angle, t: 0.07, max: 0.07, team: 'blue' });
+    this.flashes.push({ x: mx, y: my, angle: p.angle, t: 0.09, max: 0.09, team: 'blue' });
+    for (let i = 0; i < 3; i++) {
+      this.particles.push({ type: 'dust', x: mx, y: my, vx: Math.cos(p.angle) * (40 + Math.random() * 60) + (Math.random() - 0.5) * 30, vy: Math.sin(p.angle) * (40 + Math.random() * 60) + (Math.random() - 0.5) * 30, life: 0.4, maxLife: 0.4, size: 3 + Math.random() * 4, friction: 0.9 });
+    }
     // muzzle flash briefly lights the whole area around the player (360°, incl. behind)
     this.muzzleIllum = this.muzzleIllumMax;
     this.muzzleIllumR = p.weaponSlot === 2 ? 540 : 460;
@@ -309,7 +320,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.addTrauma(w.shake * 0.05);
     this.swings.push({ x: p.x, y: p.y, angle: p.angle, t: 0.16, max: 0.16 });
     for (const bot of this.bots) {
-      if (!bot.alive) continue;
+      if (!bot.alive || bot.team !== 'red') continue;
       const d = Math.hypot(bot.x - p.x, bot.y - p.y);
       if (d > w.range + bot.r) continue;
       const toBot = Math.atan2(bot.y - p.y, bot.x - p.x);
@@ -320,9 +331,9 @@ CS.MainScene = class extends Phaser.Scene {
     }
   }
 
-  alertBots(x, y, radius) {
+  alertBots(x, y, radius, forTeam = null) {
     for (const bot of this.bots) {
-      if (!bot.alive) continue;
+      if (!bot.alive || (forTeam && bot.team !== forTeam)) continue;
       if (Math.hypot(bot.x - x, bot.y - y) < radius) {
         bot.lastKnown = { x, y };
         bot.memoryT = Math.max(bot.memoryT, 4);
@@ -397,9 +408,9 @@ CS.MainScene = class extends Phaser.Scene {
       this.particles.push({ type: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.3, maxLife: 0.3, size: 2, friction: 0.88, color: 0xffd970 });
     }
     this.addDecal('scorch', x, y, 5, 1.3, 0.85);
-    // AoE damage
+    // AoE damage (no friendly fire)
     for (const bot of this.bots) {
-      if (!bot.alive) continue;
+      if (!bot.alive || bot.team !== 'red') continue;
       const d = Math.hypot(bot.x - x, bot.y - y);
       if (d < R) this.damageEntity(bot, 150 * (1 - d / R) + 25, 'blue', this.player);
     }
@@ -434,6 +445,10 @@ CS.MainScene = class extends Phaser.Scene {
     this.updateParticles(dt);
     this.updateMotes(dt);
     if (this.muzzleIllum > 0) this.muzzleIllum = Math.max(0, this.muzzleIllum - dt);
+    for (let i = this.impactFlashes.length - 1; i >= 0; i--) {
+      const f = this.impactFlashes[i]; f.t -= dt;
+      if (f.t <= 0) this.impactFlashes.splice(i, 1);
+    }
     this.updateVisuals(dt);
     this.drawOverlay(dt);
     this.updateHUD();
@@ -512,13 +527,23 @@ CS.MainScene = class extends Phaser.Scene {
     if (wantFire) this.tryFire();
   }
 
-  updateBots(dt) {
-    // flow field toward player
-    this.flowT -= dt;
-    if (this.flowT <= 0 && this.player.alive) {
-      this.flow.compute(this.player.x, this.player.y);
-      this.flowT = 0.35;
+  nearestEnemy(bot) {
+    let best = null, bd = Infinity;
+    const consider = a => {
+      if (!a.alive) return;
+      const d = Math.hypot(a.x - bot.x, a.y - bot.y);
+      if (d < bd) { bd = d; best = a; }
+    };
+    if (bot.team === 'red') {
+      consider(this.player);
+      for (const b of this.bots) if (b.team === 'blue') consider(b);
+    } else {
+      for (const b of this.bots) if (b.team === 'red') consider(b);
     }
+    return best;
+  }
+
+  updateBots(dt) {
     for (const bot of this.bots) this.updateBot(bot, dt);
     // gentle separation
     for (let i = 0; i < this.bots.length; i++) {
@@ -556,16 +581,23 @@ CS.MainScene = class extends Phaser.Scene {
       if (bot.botReloadT <= 0) bot.botMag = CS.BOT_RIFLE.mag;
     }
 
-    const p = this.player;
-    const distP = Math.hypot(p.x - bot.x, p.y - bot.y);
-    const los = p.alive && distP < 720 && !CS.segmentBlocked(bot.x, bot.y, p.x, p.y);
+    const diff = bot.diff || CS.DIFFICULTY.normal;
+    bot.targetT -= dt;
+    if (bot.targetT <= 0 || !bot.target || !bot.target.alive) {
+      bot.target = this.nearestEnemy(bot);
+      bot.targetT = 0.4;
+      bot.flowT = 0;
+    }
+    const t = bot.target;
+    const distT = t ? Math.hypot(t.x - bot.x, t.y - bot.y) : 9999;
+    const los = !!(t && t.alive && distT < 720 * diff.detect && !CS.segmentBlocked(bot.x, bot.y, t.x, t.y));
 
     if (los) {
       bot.memoryT = 5;
-      bot.lastKnown = { x: p.x, y: p.y };
+      bot.lastKnown = { x: t.x, y: t.y };
       if (bot.state !== 'attack') {
         bot.state = 'attack';
-        bot.reactionT = 0.25 + Math.random() * 0.35;
+        bot.reactionT = (0.25 + Math.random() * 0.35) * diff.reaction;
       }
     } else {
       bot.memoryT -= dt;
@@ -574,11 +606,11 @@ CS.MainScene = class extends Phaser.Scene {
 
     let tvx = 0, tvy = 0;
     if (bot.state === 'attack' && los) {
-      // ---- combat: face player with error, strafe, keep range, burst fire ----
+      // ---- combat: face target with error, strafe, keep range, burst fire ----
       // smooth aim with target leading
       const R = CS.BOT_RIFLE;
-      const leadT = distP / R.bulletSpeed * 0.6;
-      const desired = Math.atan2(p.y + p.sprite.body.velocity.y * leadT - bot.y, p.x + p.sprite.body.velocity.x * leadT - bot.x)
+      const leadT = distT / R.bulletSpeed * 0.6;
+      const desired = Math.atan2(t.y + t.sprite.body.velocity.y * leadT - bot.y, t.x + t.sprite.body.velocity.x * leadT - bot.x)
         + Math.sin(this.elapsed * 3 + bot.phase) * 0.07 * (1 - bot.accuracy * 0.5)
         + (Math.random() - 0.5) * 0.05 * (1 - bot.accuracy);
       bot.aimAngle += CS.angleDiff(desired, bot.aimAngle) * (1 - Math.exp(-9 * dt));
@@ -588,8 +620,8 @@ CS.MainScene = class extends Phaser.Scene {
       const perp = bot.angle + Math.PI / 2 * bot.strafeDir;
       let radial = 0;
       if (bot.suppressedT > 0) { bot.suppressedT -= dt; radial = -1; } // retreat under fire
-      else if (distP < 190 || (bot.hp < 40 && distP < 300)) radial = -1;
-      else if (distP > 430) radial = 1;
+      else if (distT < 190 || (bot.hp < 40 && distT < 300)) radial = -1;
+      else if (distT > 430) radial = 1;
       let dx = Math.cos(perp) * 0.85 + Math.cos(bot.angle) * radial;
       let dy = Math.sin(perp) * 0.85 + Math.sin(bot.angle) * radial;
       const dl = Math.hypot(dx, dy) || 1;
@@ -599,23 +631,25 @@ CS.MainScene = class extends Phaser.Scene {
       if (bot.reactionT <= 0 && bot.burstPauseT <= 0 && bot.botReloadT <= 0) {
         if (bot.botMag <= 0) bot.botReloadT = CS.BOT_RIFLE.reloadTime;
         else if (bot.fireCd <= 0) {
-          this.botFire(bot, distP);
+          this.botFire(bot, distT);
           bot.burstLeft--;
-          if (bot.burstLeft <= 0) { bot.burstPauseT = 0.5 + Math.random() * 0.7; bot.burstLeft = 3 + Math.floor(Math.random() * 4); }
+          if (bot.burstLeft <= 0) { bot.burstPauseT = (0.5 + Math.random() * 0.7) * diff.burst; bot.burstLeft = 3 + Math.floor(Math.random() * 4); }
         }
       }
     } else {
       // ---- navigation ----
       let target = null;
-      if (bot.memoryT > 0 && p.alive) target = { x: p.x, y: p.y, isPlayer: true };
-      else if (bot.lastKnown) target = { x: bot.lastKnown.x, y: bot.lastKnown.y, isPlayer: false };
+      if (bot.memoryT > 0 && t && t.alive) target = { x: t.x, y: t.y, isActor: true };
+      else if (bot.lastKnown) target = { x: bot.lastKnown.x, y: bot.lastKnown.y, isActor: false };
 
       let dx = 0, dy = 0;
       if (target) {
         const td = Math.hypot(target.x - bot.x, target.y - bot.y);
-        if (!target.isPlayer && td < 40) { bot.lastKnown = null; bot.scanning = 1 + Math.random(); bot.scanBase = bot.angle; }
-        else if (target.isPlayer) {
-          const dir = this.flow.direction(bot.x, bot.y);
+        if (!target.isActor && td < 40) { bot.lastKnown = null; bot.scanning = 1 + Math.random(); bot.scanBase = bot.angle; }
+        else if (target.isActor) {
+          bot.flowT -= dt;
+          if (bot.flowT <= 0) { bot.flow.compute(t.x, t.y); bot.flowT = 0.4; }
+          const dir = bot.flow.direction(bot.x, bot.y);
           if (dir) { dx = dir.x; dy = dir.y; }
           else { dx = (target.x - bot.x) / (td || 1); dy = (target.y - bot.y) / (td || 1); }
         } else { dx = (target.x - bot.x) / (td || 1); dy = (target.y - bot.y) / (td || 1); }
@@ -665,23 +699,28 @@ CS.MainScene = class extends Phaser.Scene {
     bot.sprite.setAlpha(bot.invuln > 0 && Math.sin(this.elapsed * 18) > 0 ? 0.45 : 1);
   }
 
-  botFire(bot, distP) {
-    const R = CS.BOT_RIFLE, p = this.player;
-    const pSpeed = Math.hypot(p.sprite.body.velocity.x, p.sprite.body.velocity.y);
-    const spread = R.spreadBase + (1 - bot.accuracy) * 0.14 + Math.min(1, pSpeed / p.speed) * 0.05 + distP / 720 * 0.03 + (bot.suppressedT > 0 ? 0.06 : 0);
+  botFire(bot, distT) {
+    const R = CS.BOT_RIFLE, t = bot.target;
+    const tSpeed = t ? Math.hypot(t.sprite.body.velocity.x, t.sprite.body.velocity.y) : 0;
+    const spread = R.spreadBase + (1 - bot.accuracy) * 0.14 + Math.min(1, tSpeed / 235) * 0.05 + distT / 720 * 0.03 + (bot.suppressedT > 0 ? 0.06 : 0);
     const angle = bot.angle + (Math.random() * 2 - 1) * spread;
     const mx = bot.x + Math.cos(bot.angle) * R.muzzle;
     const my = bot.y + Math.sin(bot.angle) * R.muzzle;
     this.bullets.push({
       x: mx, y: my, px: mx, py: my,
       vx: Math.cos(angle) * R.bulletSpeed, vy: Math.sin(angle) * R.bulletSpeed,
-      team: 'red', damage: R.damage * (bot.dmgMult || 1), life: 1.1,
+      team: bot.team, damage: R.damage * (bot.dmgMult || 1), life: 1.1, owner: bot,
     });
     bot.botMag--; bot.fireCd = R.interval;
-    this.flashes.push({ x: mx, y: my, angle: bot.angle, t: 0.06, max: 0.06, team: 'red' });
+    this.flashes.push({ x: mx, y: my, angle: bot.angle, t: 0.07, max: 0.07, team: bot.team });
+    for (let i = 0; i < 2; i++) {
+      this.particles.push({ type: 'dust', x: mx, y: my, vx: Math.cos(bot.angle) * (30 + Math.random() * 40) + (Math.random() - 0.5) * 20, vy: Math.sin(bot.angle) * (30 + Math.random() * 40) + (Math.random() - 0.5) * 20, life: 0.35, maxLife: 0.35, size: 3 + Math.random() * 3, friction: 0.9 });
+    }
     const pan = (bot.x - CS.WORLD_W / 2) / (CS.WORLD_W / 2);
-    CS.SFX.shot('bot', pan, Math.max(0.12, 0.8 - distP / 1000));
-    if (distP < 350) this.addTrauma(0.05 * (1 - distP / 350));
+    CS.SFX.shot('bot', pan, Math.max(0.12, 0.8 - distT / 1000));
+    const dp = Math.hypot(bot.x - this.player.x, bot.y - this.player.y);
+    if (dp < 350) this.addTrauma(0.05 * (1 - dp / 350));
+    this.alertBots(bot.x, bot.y, 500, bot.team === 'red' ? 'blue' : 'red');
   }
 
   // ================= BULLETS =================
@@ -699,13 +738,20 @@ CS.MainScene = class extends Phaser.Scene {
       }
       if (b.team === 'blue') {
         for (const bot of this.bots) {
-          if (!bot.alive) continue;
+          if (!bot.alive || bot.team !== 'red') continue;
           const t = CS.segCircle(b.px, b.py, b.x, b.y, bot.x, bot.y, bot.r + 3);
           if (t >= 0 && t < bestT) { bestT = t; hitEntity = bot; }
         }
-      } else if (this.player.alive) {
-        const t = CS.segCircle(b.px, b.py, b.x, b.y, this.player.x, this.player.y, this.player.r + 3);
-        if (t >= 0 && t < bestT) { bestT = t; hitEntity = this.player; }
+      } else {
+        if (this.player.alive) {
+          const t = CS.segCircle(b.px, b.py, b.x, b.y, this.player.x, this.player.y, this.player.r + 3);
+          if (t >= 0 && t < bestT) { bestT = t; hitEntity = this.player; }
+        }
+        for (const bot of this.bots) {
+          if (!bot.alive || bot.team !== 'blue') continue;
+          const t = CS.segCircle(b.px, b.py, b.x, b.y, bot.x, bot.y, bot.r + 3);
+          if (t >= 0 && t < bestT) { bestT = t; hitEntity = bot; }
+        }
       }
 
       if (bestT <= 1) {
@@ -719,9 +765,11 @@ CS.MainScene = class extends Phaser.Scene {
             const acc = Math.max(0.3, Math.min(1, 1 - off / (b.disp + hitEntity.r + 26)));
             dmg = b.damage * acc;
           }
-          this.damageEntity(hitEntity, dmg, b.team, b.team === 'blue' ? this.player : null, hx, hy, hitAngle, Math.atan2(b.vy, b.vx));
+          this.damageEntity(hitEntity, dmg, b.team, b.owner || null, hx, hy, hitAngle, Math.atan2(b.vy, b.vx));
+          this.impactFlashes.push({ x: hx, y: hy, t: 0.07, max: 0.07, r: 30 });
         } else {
           this.addDecal('bullethole', hx, hy, 20, 0.8 + Math.random() * 0.4, 0.9);
+          this.impactFlashes.push({ x: hx, y: hy, t: 0.09, max: 0.09, r: 42 });
           for (let k = 0; k < 3; k++) {
             this.particles.push({ type: 'spark', x: hx, y: hy, vx: (Math.random() - 0.5) * 220, vy: (Math.random() - 0.5) * 220, life: 0.18, maxLife: 0.18, size: 1.6, friction: 0.85, color: 0xffd970 });
           }
@@ -770,9 +818,9 @@ CS.MainScene = class extends Phaser.Scene {
     if (e.sprite.body) e.sprite.body.enable = false;
     if (e.nameText) e.nameText.setVisible(false);
     if (e.aura) e.aura.setVisible(false);
-    // corpse remains on the floor
-    if (e.team === 'red') {
-      const corpse = this.add.image(e.x, e.y, 'soldier_red_m4').setDepth(6).setAlpha(0.45)
+    // corpse remains on the floor (bots of both teams)
+    if (e !== this.player) {
+      const corpse = this.add.image(e.x, e.y, `soldier_${e.team}_m4`).setDepth(6).setAlpha(0.45)
         .setTint(0x776666).setRotation(Math.random() * Math.PI * 2);
       this.corpses.push(corpse);
       if (this.corpses.length > 10) { const old = this.corpses.shift(); old.destroy(); }
@@ -801,11 +849,16 @@ CS.MainScene = class extends Phaser.Scene {
       if (attacker === this.player) this.player.kills++;
       this.addFeed('blue', attacker === this.player ? 'YOU' : (attacker ? attacker.name : 'BLUE'), 'red', e.name);
       if (Math.hypot(e.x - this.player.x, e.y - this.player.y) < 450) this.addTrauma(e.elite ? 0.2 : 0.1);
-    } else {
+    } else if (e === this.player) {
       this.scoreRed++;
       this.addFeed('red', attacker ? attacker.name : 'HOSTILE', 'blue', 'YOU');
       this.addTrauma(0.5);
       this.vignetteFlash = 1;
+    } else {
+      // blue bot killed
+      this.scoreRed++;
+      this.addFeed(attacker && attacker.team === 'red' ? 'red' : 'blue', attacker ? attacker.name : 'HOSTILE', 'blue', e.name);
+      if (Math.hypot(e.x - this.player.x, e.y - this.player.y) < 450) this.addTrauma(0.1);
     }
     if (this.scoreBlue >= 10 || this.scoreRed >= 10) this.endGame(this.scoreBlue >= 10);
     this.updateHUD();
@@ -824,6 +877,7 @@ CS.MainScene = class extends Phaser.Scene {
       if (x == null) { x = CS.Spawns[0][0]; y = CS.Spawns[0][1]; }
       e.botMag = CS.BOT_RIFLE.mag; e.botReloadT = 0;
       e.state = 'hunt'; e.memoryT = 0; e.lastKnown = null;
+      e.target = null; e.targetT = 0; e.flowT = 0;
       if (e.elite) { e.hp = e.maxHp; }
     }
     e.sprite.setPosition(x, y);
@@ -932,7 +986,7 @@ CS.MainScene = class extends Phaser.Scene {
         bot.aura.setAlpha(0.32 + 0.12 * Math.sin(this.elapsed * 4 + bot.phase));
       }
       const inFlash = this.flashPoly && this.vis.containsIn(this.flashPoly, bot.x, bot.y);
-      const visible = (bot.alive || bot.dying > 0) && (this.vis.contains(bot.x, bot.y) || inFlash);
+      const visible = (bot.alive || bot.dying > 0) && (bot.team === 'blue' || this.vis.contains(bot.x, bot.y) || inFlash);
       bot.sprite.setVisible(visible);
       bot.shadow.setVisible(visible);
       if (bot.nameText) bot.nameText.setVisible(visible);
@@ -950,7 +1004,7 @@ CS.MainScene = class extends Phaser.Scene {
     };
     if (p.alive) drawBar(p, 0x4da6ff);
     for (const bot of this.bots) {
-      if (bot.alive && bot.sprite.visible) drawBar(bot, bot.elite ? 0xffd970 : 0xff4d4d);
+      if (bot.alive && bot.sprite.visible) drawBar(bot, bot.elite ? 0xffd970 : (bot.team === 'red' ? 0xff4d4d : 0x4da6ff));
     }
 
     // particles + ambient dust motes
@@ -1076,12 +1130,24 @@ CS.MainScene = class extends Phaser.Scene {
     og.addColorStop(1, 'rgba(90,140,110,0)');
     ctx.fillStyle = og;
     ctx.beginPath(); ctx.arc(p.x, p.y, 190, 0, Math.PI * 2); ctx.fill();
-    // bullet tracers (visible even in darkness)
+    // warm muzzle-light tint while the flash polygon is active
+    if (this.flashPoly) {
+      const f = this.muzzleIllum / this.muzzleIllumMax;
+      const wr = this.muzzleIllumR * 0.55;
+      const wg = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, wr);
+      wg.addColorStop(0, `rgba(255,200,130,${0.16 * f * f})`);
+      wg.addColorStop(1, 'rgba(255,200,130,0)');
+      ctx.fillStyle = wg;
+      ctx.beginPath(); ctx.arc(p.x, p.y, wr, 0, Math.PI * 2); ctx.fill();
+    }
+    // bullet tracers (visible even in darkness): glow + core
     for (const b of this.bullets) {
-      ctx.strokeStyle = b.team === 'blue' ? 'rgba(120,180,255,0.9)' : 'rgba(255,110,110,0.9)';
-      ctx.lineWidth = 2.5;
+      const glow = b.team === 'blue' ? '120,180,255' : '255,110,110';
+      ctx.strokeStyle = `rgba(${glow},0.22)`; ctx.lineWidth = 7;
       ctx.beginPath(); ctx.moveTo(b.px, b.py); ctx.lineTo(b.x, b.y); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1;
+      ctx.strokeStyle = `rgba(${glow},0.95)`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(b.px, b.py); ctx.lineTo(b.x, b.y); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(b.px, b.py); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
     // muzzle flashes
@@ -1090,18 +1156,35 @@ CS.MainScene = class extends Phaser.Scene {
       f.t -= dt;
       if (f.t <= 0) { this.flashes.splice(i, 1); continue; }
       const a = f.t / f.max;
-      const r = 16 + 26 * a;
-      const grad = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, r);
+      const r = 24 + 44 * a;
       const col = f.team === 'blue' ? '160,200,255' : '255,180,140';
-      grad.addColorStop(0, `rgba(255,255,230,${0.9 * a})`);
-      grad.addColorStop(0.4, `rgba(${col},${0.55 * a})`);
+      // wide soft glow
+      const glow = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, r * 1.8);
+      glow.addColorStop(0, `rgba(${col},${0.35 * a})`);
+      glow.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(f.x, f.y, r * 1.8, 0, Math.PI * 2); ctx.fill();
+      // hot core
+      const grad = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, r);
+      grad.addColorStop(0, `rgba(255,255,235,${a})`);
+      grad.addColorStop(0.35, `rgba(${col},${0.7 * a})`);
       grad.addColorStop(1, `rgba(${col},0)`);
       ctx.fillStyle = grad;
       ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = `rgba(255,240,200,${0.8 * a})`; ctx.lineWidth = 3;
+      // muzzle streak
+      ctx.strokeStyle = `rgba(255,240,200,${0.9 * a})`; ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(f.x, f.y); ctx.lineTo(f.x + Math.cos(f.angle) * 34 * a, f.y + Math.sin(f.angle) * 34 * a);
+      ctx.moveTo(f.x, f.y); ctx.lineTo(f.x + Math.cos(f.angle) * 54 * a, f.y + Math.sin(f.angle) * 54 * a);
       ctx.stroke();
+    }
+    // bullet impact light flashes
+    for (const f of this.impactFlashes) {
+      const a = f.t / f.max;
+      const g = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, f.r);
+      g.addColorStop(0, `rgba(255,210,140,${0.6 * a})`);
+      g.addColorStop(1, 'rgba(255,170,90,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
     }
     // explosion flashes
     for (let i = this.blasts.length - 1; i >= 0; i--) {
@@ -1224,7 +1307,7 @@ CS.MainScene = class extends Phaser.Scene {
     ui.slots.forEach(s => s.classList.toggle('active', +s.dataset.slot === p.weaponSlot));
     ui.scoreBlue.textContent = this.scoreBlue;
     ui.scoreRed.textContent = this.scoreRed;
-    ui.bots.textContent = this.bots.filter(b => b.alive).length;
+    ui.bots.textContent = this.bots.filter(b => b.alive && b.team === 'red').length;
 
     // target zone ring at the cursor: dispersion radius + enemy-in-zone highlight
     const ring = ui.aimRing;
@@ -1238,7 +1321,7 @@ CS.MainScene = class extends Phaser.Scene {
         ring.style.height = d + 'px';
         let onTarget = false;
         for (const bot of this.bots) {
-          if (!bot.alive) continue;
+          if (!bot.alive || bot.team !== 'red') continue;
           if (Math.hypot(bot.x - aim.tx, bot.y - aim.ty) < aim.disp + bot.r + 10) { onTarget = true; break; }
         }
         ring.classList.toggle('on-target', onTarget);
