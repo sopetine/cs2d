@@ -5,14 +5,21 @@ CS.MainScene = class extends Phaser.Scene {
   constructor() { super('main'); }
 
   create() {
-    if (CS.pendingMapMult) {
-      this.mapMult = CS.pendingMapMult;
-      CS.setMapScale(this.mapMult);
+    if (CS.pendingMap || CS.pendingMapMult) {
+      const requestedMap = CS.pendingMap || CS.Settings.map || 'cs2d';
+      this.mapId = CS.MAPS[requestedMap] ? requestedMap : 'cs2d';
+      this.mapMult = CS.pendingMapMult || 1;
+      CS.Settings.map = this.mapId;
+      CS.setMap(this.mapId, this.mapMult);
+      CS.pendingMap = null;
       CS.pendingMapMult = null;
       CS.game.scale.resize(CS.WORLD_W, CS.WORLD_H);
       window.dispatchEvent(new Event('resize'));
     } else if (this.mapMult == null) {
       this.mapMult = 1;
+      this.mapId = CS.MAPS[CS.Settings.map] ? CS.Settings.map : 'cs2d';
+      CS.Settings.map = this.mapId;
+      CS.setMap(this.mapId, this.mapMult);
     }
     CS.Sprites.build(this);
     this.elapsed = 0;
@@ -105,11 +112,11 @@ CS.MainScene = class extends Phaser.Scene {
     };
 
     // ---- player ----
-    this.player = CS.makeActor(this, { x: CS.PLAYER_SPAWN.x, y: CS.PLAYER_SPAWN.y, team: 'blue', speed: 235 });
+    this.player = CS.makeActor(this, { x: CS.PLAYER_SPAWN.x, y: CS.PLAYER_SPAWN.y, team: 'blue', speed: 235, human: true });
     this.player.nameText = null;
     this.physics.add.collider(this.player.sprite, this.wallBodies);
     // elite-style aura + motion-trail pool
-    this.playerAura = this.add.image(0, 0, 'glow').setDepth(24).setBlendMode(Phaser.BlendModes.ADD).setTint(0x4da6ff).setScale(1.3);
+    this.playerAura = this.add.image(0, 0, 'glow').setDepth(24).setBlendMode(Phaser.BlendModes.ADD).setTint(0x9fd8ff).setScale(1.3);
     this.trailHist = [];
     this.trailImgs = [];
     for (let i = 0; i < 10; i++) {
@@ -168,6 +175,7 @@ CS.MainScene = class extends Phaser.Scene {
     const p = this.player;
     p.sprite.setPosition(CS.PLAYER_SPAWN.x, CS.PLAYER_SPAWN.y);
     p.sprite.setVelocity(0, 0);
+    if (p.sprite.body) p.sprite.body.enable = CS.Net.role !== 'guest';
     p.hp = 100; p.alive = true; p.kills = 0; p.deaths = 0;
     p.weaponSlot = 1; p.reloading = false; p.fireCd = 0; p.bloom = 0;
     p.invuln = 2; p.respawnT = 0; p.grenades = 2;
@@ -229,9 +237,12 @@ CS.MainScene = class extends Phaser.Scene {
     CS.SFX.init();
     CS.SFX.ambientStart();
     this.netRole = CS.Net.role;
+    const map = CS.MAPS[CS.Settings.map] ? CS.Settings.map : 'cs2d';
+    CS.Settings.map = map;
     const mult = CS.MAP_SCALES[CS.Settings.mapSize] || 1;
-    if (mult !== this.mapMult) {
-      // full scene restart to rebuild the map at the new scale
+    if (map !== this.mapId || mult !== this.mapMult) {
+      // full scene restart to rebuild the selected map at the new scale
+      CS.pendingMap = map;
       CS.pendingMapMult = mult;
       CS.pendingStart = true;
       this.scene.restart();
@@ -593,12 +604,20 @@ CS.MainScene = class extends Phaser.Scene {
   }
 
   // ================= MULTIPLAYER (host authoritative) =================
+  addHumanAura(a) {
+    if (a.aura) return;
+    a.aura = this.add.image(a.x, a.y, 'glow').setDepth(24)
+      .setBlendMode(Phaser.BlendModes.ADD).setTint(0x9fd8ff).setScale(1.15).setAlpha(0.42);
+  }
+
   onGuestJoined() {
     if (this.netRole !== 'host' || this.guestActor) return;
     const sp = CS.Spawns[5];
-    const bot = CS.makeActor(this, { x: sp[0], y: sp[1], team: 'blue', name: 'GUEST', speed: 235 });
+    const bot = CS.makeActor(this, { x: sp[0], y: sp[1], team: 'blue', name: 'GUEST', speed: 235, human: true });
     this.physics.add.collider(bot.sprite, this.wallBodies);
     bot.remote = true;
+    this.addHumanAura(bot);
+    if (bot.nameText) bot.nameText.setColor('#d8f3ff');
     bot.dmgMult = 1;
     bot.loadouts = { 1: { ammo: 30, reserve: 120 }, 2: { ammo: 7, reserve: 35 } };
     bot.vis = new CS.Visibility(); bot.vis.rays = 100; bot.visT = 0;
@@ -613,6 +632,7 @@ CS.MainScene = class extends Phaser.Scene {
     const b = this.guestActor;
     b.sprite.destroy(); b.shadow.destroy();
     if (b.nameText) b.nameText.destroy();
+    if (b.aura) b.aura.destroy();
     const vi = this.visInstances.indexOf(b.vis);
     if (vi >= 0) this.visInstances.splice(vi, 1);
     this.bots.splice(this.bots.indexOf(b), 1);
@@ -671,11 +691,11 @@ CS.MainScene = class extends Phaser.Scene {
     const actors = [this.player].concat(this.bots).map(a => ({
       id: a.id, team: a.team, name: a.name,
       x: Math.round(a.x), y: Math.round(a.y), angle: Math.round(a.angle * 100) / 100,
-      hp: Math.round(a.hp), maxHp: a.maxHp, alive: a.alive, elite: !!a.elite,
+      hp: Math.round(a.hp), maxHp: a.maxHp, alive: a.alive, elite: !!a.elite, human: !!a.human,
       weaponSlot: a.weaponSlot, ammo: a.ammo, reserve: a.reserve,
     }));
     return {
-      kind: 'snap', state: this.state, mapMult: this.mapMult || 1,
+      kind: 'snap', state: this.state, map: this.mapId || CS.Settings.map || 'cs2d', mapMult: this.mapMult || 1,
       scoreBlue: this.scoreBlue, scoreRed: this.scoreRed,
       me: this.guestActor ? this.guestActor.id : null,
       actors,
@@ -705,10 +725,18 @@ CS.MainScene = class extends Phaser.Scene {
 
   applySnapshot(s) {
     if (this.netRole !== 'guest' || !s || s.kind !== 'snap') return;
-    // map size follows the host
-    if (s.mapMult && s.mapMult !== this.mapMult) {
-      CS.Settings.mapSize = Object.keys(CS.MAP_SCALES).find(k => CS.MAP_SCALES[k] === s.mapMult) || 'small';
-      CS.pendingMapMult = s.mapMult;
+    // map and size follow the host
+    const nextMap = CS.MAPS[s.map] ? s.map : 'cs2d';
+    const nextMult = s.mapMult || 1;
+    if (nextMap !== this.mapId || nextMult !== this.mapMult) {
+      CS.Settings.map = nextMap;
+      CS.Settings.mapSize = Object.keys(CS.MAP_SCALES).find(k => CS.MAP_SCALES[k] === nextMult) || 'small';
+      const mapSelect = document.getElementById('set-map-choice');
+      const sizeSelect = document.getElementById('set-map');
+      if (mapSelect) mapSelect.value = nextMap;
+      if (sizeSelect) sizeSelect.value = CS.Settings.mapSize;
+      CS.pendingMap = nextMap;
+      CS.pendingMapMult = nextMult;
       CS.pendingStart = false;
       this.scene.restart();
       return;
@@ -725,7 +753,7 @@ CS.MainScene = class extends Phaser.Scene {
       if (d.id === s.me) { this.applyNetActor(this.player, d); continue; }
       let actor = this.bots.find(b => b.netId === d.id);
       if (!actor) {
-        actor = CS.makeActor(this, { x: d.x, y: d.y, team: d.team, name: d.name, speed: 150 });
+        actor = CS.makeActor(this, { x: d.x, y: d.y, team: d.team, name: d.name, speed: 150, human: !!d.human });
         actor.sprite.body.enable = false;
         if (d.team === 'blue') {
           actor.vis = new CS.Visibility(); actor.vis.rays = 100; actor.visT = 0;
@@ -734,6 +762,10 @@ CS.MainScene = class extends Phaser.Scene {
         if (d.elite) {
           actor.elite = true; actor.maxHp = 150;
           if (actor.nameText) actor.nameText.setText('★ ' + actor.name).setColor('#ffd970');
+        }
+        if (actor.human) {
+          this.addHumanAura(actor);
+          if (actor.nameText) actor.nameText.setColor('#d8f3ff');
         }
         this.bots.push(actor);
       }

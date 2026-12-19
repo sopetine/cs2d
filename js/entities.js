@@ -48,6 +48,7 @@ CS.makeActor = function (scene, opts) {
     scene, sprite, shadow, nameText,
     x: opts.x, y: opts.y, r: 13,
     team: opts.team, name: opts.name || 'YOU',
+    human: !!opts.human,
     hp: 100, maxHp: 100, alive: true,
     angle: opts.angle || 0,
     speed: opts.speed || 230,

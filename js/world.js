@@ -52,27 +52,72 @@ CS.Spawns = [
 CS.PLAYER_SPAWN = { x: 90, y: 560 };
 
 /* Match settings (start screen) + bot difficulty presets */
-CS.Settings = { blueBots: 1, redBots: 4, difficulty: 'normal', mode: 'single', mapSize: 'small', darkness: 0.87 };
+CS.Settings = { blueBots: 1, redBots: 4, difficulty: 'normal', mode: 'single', map: 'de_dust2', mapSize: 'small', darkness: 0.87 };
 CS.DIFFICULTY = {
   easy:   { aim: 0.45, reaction: 1.8, dmg: 0.7, speed: 0.85, burst: 1.35, detect: 0.8 },
   normal: { aim: 1, reaction: 1, dmg: 1, speed: 1, burst: 1, detect: 1 },
   hard:   { aim: 1.5, reaction: 0.55, dmg: 1.25, speed: 1.15, burst: 0.8, detect: 1.2 },
 };
 
-/* Map sizes: uniform scale of the base 1600x1000 layout */
+/* Map sizes: uniform scale of the selected 1600x1000 layout */
 CS.MAP_SCALES = { small: 1, medium: 1.5, large: 2 };
 CS.WallsBase = CS.Walls.map(w => ({ ...w }));
 CS.SpawnsBase = CS.Spawns.map(s => [...s]);
 CS.SitesBase = CS.Sites.map(s => ({ ...s }));
 CS.PlayerSpawnBase = { ...CS.PLAYER_SPAWN };
-CS.setMapScale = function (mult) {
+CS.MAPS = {
+  cs2d: {
+    walls: CS.WallsBase,
+    sites: CS.SitesBase,
+    spawns: CS.SpawnsBase,
+    playerSpawn: CS.PlayerSpawnBase,
+  },
+  de_dust2: {
+    walls: [
+      ...CS.WallsBase.slice(0, 4).map(w => ({ ...w })),
+      // Long A corridor and site A entrance
+      { x: 900, y: 110, w: 500, h: 28 },
+      { x: 900, y: 270, w: 180, h: 28 }, { x: 1240, y: 270, w: 160, h: 28 },
+      // Mid compound with four entrances
+      { x: 620, y: 400, w: 140, h: 28 }, { x: 840, y: 400, w: 140, h: 28 },
+      { x: 620, y: 600, w: 140, h: 28 }, { x: 840, y: 600, w: 140, h: 28 },
+      { x: 620, y: 400, w: 28, h: 100 }, { x: 620, y: 528, w: 28, h: 100 },
+      { x: 952, y: 400, w: 28, h: 100 }, { x: 952, y: 528, w: 28, h: 100 },
+      { x: 760, y: 480, w: 60, h: 40 },
+      // B tunnel with side openings
+      { x: 150, y: 700, w: 180, h: 28 }, { x: 430, y: 700, w: 170, h: 28 },
+      { x: 150, y: 860, w: 180, h: 28 }, { x: 430, y: 860, w: 170, h: 28 },
+      // Cover and sight-line breakers
+      { x: 300, y: 170, w: 90, h: 90 }, { x: 1210, y: 420, w: 90, h: 90 },
+      { x: 300, y: 480, w: 90, h: 90 }, { x: 1210, y: 740, w: 90, h: 90 },
+      { x: 520, y: 250, w: 36, h: 36 }, { x: 1000, y: 750, w: 36, h: 36 },
+      { x: 360, y: 636, w: 36, h: 36 }, { x: 1360, y: 316, w: 36, h: 36 },
+      { x: 160, y: 300, w: 32, h: 220 }, { x: 1408, y: 480, w: 32, h: 220 },
+      { x: 680, y: 110, w: 240, h: 32 }, { x: 680, y: 858, w: 240, h: 32 },
+      { x: 440, y: 480, w: 32, h: 120 }, { x: 1128, y: 400, w: 32, h: 120 },
+    ],
+    sites: [
+      { x: 1370, y: 190, label: 'A' },
+      { x: 300, y: 780, label: 'B' },
+    ],
+    spawns: [
+      [1480, 100], [1480, 900], [800, 60], [800, 940], [1500, 500],
+      [120, 120], [120, 880], [700, 500], [1100, 500], [500, 920], [500, 100],
+    ],
+    playerSpawn: { x: 90, y: 560 },
+  },
+};
+CS.setMap = function (mapId, mult = 1) {
+  const def = CS.MAPS[mapId] || CS.MAPS.cs2d;
   CS.WORLD_W = 1600 * mult;
   CS.WORLD_H = 1000 * mult;
-  CS.Walls = CS.WallsBase.map(w => ({ ...w, x: w.x * mult, y: w.y * mult, w: w.w * mult, h: w.h * mult }));
-  CS.Spawns = CS.SpawnsBase.map(s => [s[0] * mult, s[1] * mult]);
-  CS.Sites = CS.SitesBase.map(s => ({ ...s, x: s.x * mult, y: s.y * mult }));
-  CS.PLAYER_SPAWN = { x: CS.PlayerSpawnBase.x * mult, y: CS.PlayerSpawnBase.y * mult };
+  CS.Walls = def.walls.map(w => ({ ...w, x: w.x * mult, y: w.y * mult, w: w.w * mult, h: w.h * mult }));
+  CS.Spawns = def.spawns.map(s => [s[0] * mult, s[1] * mult]);
+  CS.Sites = def.sites.map(s => ({ ...s, x: s.x * mult, y: s.y * mult }));
+  CS.PLAYER_SPAWN = { x: def.playerSpawn.x * mult, y: def.playerSpawn.y * mult };
 };
+CS.setMapScale = function (mult) { CS.setMap(CS.Settings.map || 'cs2d', mult); };
+CS.setMap(CS.Settings.map, 1);
 
 /* circle vs rect */
 CS.circleRect = function (cx, cy, r, rect) {
