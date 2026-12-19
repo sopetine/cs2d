@@ -52,11 +52,26 @@ CS.Spawns = [
 CS.PLAYER_SPAWN = { x: 90, y: 560 };
 
 /* Match settings (start screen) + bot difficulty presets */
-CS.Settings = { blueBots: 1, redBots: 4, difficulty: 'normal' };
+CS.Settings = { blueBots: 1, redBots: 4, difficulty: 'normal', mode: 'single', mapSize: 'small', darkness: 0.87 };
 CS.DIFFICULTY = {
   easy:   { aim: 0.45, reaction: 1.8, dmg: 0.7, speed: 0.85, burst: 1.35, detect: 0.8 },
   normal: { aim: 1, reaction: 1, dmg: 1, speed: 1, burst: 1, detect: 1 },
   hard:   { aim: 1.5, reaction: 0.55, dmg: 1.25, speed: 1.15, burst: 0.8, detect: 1.2 },
+};
+
+/* Map sizes: uniform scale of the base 1600x1000 layout */
+CS.MAP_SCALES = { small: 1, medium: 1.5, large: 2 };
+CS.WallsBase = CS.Walls.map(w => ({ ...w }));
+CS.SpawnsBase = CS.Spawns.map(s => [...s]);
+CS.SitesBase = CS.Sites.map(s => ({ ...s }));
+CS.PlayerSpawnBase = { ...CS.PLAYER_SPAWN };
+CS.setMapScale = function (mult) {
+  CS.WORLD_W = 1600 * mult;
+  CS.WORLD_H = 1000 * mult;
+  CS.Walls = CS.WallsBase.map(w => ({ ...w, x: w.x * mult, y: w.y * mult, w: w.w * mult, h: w.h * mult }));
+  CS.Spawns = CS.SpawnsBase.map(s => [s[0] * mult, s[1] * mult]);
+  CS.Sites = CS.SitesBase.map(s => ({ ...s, x: s.x * mult, y: s.y * mult }));
+  CS.PLAYER_SPAWN = { x: CS.PlayerSpawnBase.x * mult, y: CS.PlayerSpawnBase.y * mult };
 };
 
 /* circle vs rect */

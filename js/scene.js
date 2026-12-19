@@ -5,9 +5,19 @@ CS.MainScene = class extends Phaser.Scene {
   constructor() { super('main'); }
 
   create() {
+    if (CS.pendingMapMult) {
+      this.mapMult = CS.pendingMapMult;
+      CS.setMapScale(this.mapMult);
+      CS.pendingMapMult = null;
+      CS.game.scale.resize(CS.WORLD_W, CS.WORLD_H);
+      window.dispatchEvent(new Event('resize'));
+    } else if (this.mapMult == null) {
+      this.mapMult = 1;
+    }
     CS.Sprites.build(this);
     this.elapsed = 0;
     this.state = 'menu';
+    this.physics.world.setBounds(0, 0, CS.WORLD_W, CS.WORLD_H);
 
     // ---- layers ----
     this.add.tileSprite(0, 0, CS.WORLD_W, CS.WORLD_H, 'floor').setOrigin(0).setDepth(0);
@@ -62,10 +72,11 @@ CS.MainScene = class extends Phaser.Scene {
     // ---- overlay canvas (FOV darkness, tracers, flashes, grenades) ----
     this.overlay = document.getElementById('fx-overlay');
     this.octx = this.overlay.getContext('2d');
+    this.overlay.width = CS.WORLD_W; this.overlay.height = CS.WORLD_H;
     this.vis = new CS.Visibility();
     this.visInstances = [this.vis];
     this.allyPolys = [];
-    this.dayT = 0; this.darkAlpha = 0.87;
+    this.darkAlpha = CS.Settings.darkness;
 
     // ---- input refs ----
     this.ui = {
@@ -87,7 +98,6 @@ CS.MainScene = class extends Phaser.Scene {
       feed: document.getElementById('killfeed'),
       crosshair: document.getElementById('crosshair'),
       aimRing: document.getElementById('aim-ring'),
-      dayClock: document.getElementById('dayclock'),
       hitmarker: document.getElementById('hitmarker'),
       vignette: document.getElementById('vignette'),
       kia: document.getElementById('kia-note'),
@@ -116,8 +126,8 @@ CS.MainScene = class extends Phaser.Scene {
     this.swings = [];
     this.damageIndicators = [];
     this.muzzleIllum = 0; this.muzzleIllumMax = 0.14; this.muzzleIllumR = 460;
-    this.netRole = null; this.guestActor = null; this.remoteInput = null;
-    this.snapT = 0; this.inputT = 0; this.netDayT = null;
+    this.netRole = CS.Net.role || null; this.guestActor = null; this.remoteInput = null;
+    this.snapT = 0; this.inputT = 0;
     this.targeting = false;
     this.scoreBlue = 0; this.scoreRed = 0;
     this.trauma = 0;
@@ -136,6 +146,7 @@ CS.MainScene = class extends Phaser.Scene {
 
     this.resetGame();
     CS.scene = this; // debug/testing handle
+    if (CS.pendingStart) { CS.pendingStart = false; this.state = 'playing'; }
   }
 
   // ================= GAME FLOW =================
@@ -218,6 +229,14 @@ CS.MainScene = class extends Phaser.Scene {
     CS.SFX.init();
     CS.SFX.ambientStart();
     this.netRole = CS.Net.role;
+    const mult = CS.MAP_SCALES[CS.Settings.mapSize] || 1;
+    if (mult !== this.mapMult) {
+      // full scene restart to rebuild the map at the new scale
+      CS.pendingMapMult = mult;
+      CS.pendingStart = true;
+      this.scene.restart();
+      return;
+    }
     this.resetGame();
     this.state = 'playing';
   }
@@ -452,7 +471,7 @@ CS.MainScene = class extends Phaser.Scene {
     const dt = Math.min(delta / 1000, 0.05);
     this.elapsed += dt;
     if (this.netRole === 'guest') { this.updateGuest(dt); return; }
-    this.updateDayNight();
+    this.darkAlpha = CS.Settings.darkness;
     const input = CS.Input;
 
     if (this.state === 'playing') {
@@ -484,23 +503,6 @@ CS.MainScene = class extends Phaser.Scene {
     }
 
     input.mouse.justDown = false;
-  }
-
-  // smooth 4-minute day/night cycle: dayT 0 = deep night, 1 = full day
-  updateDayNight() {
-    this.dayT = 0.5 - 0.5 * Math.cos(this.elapsed * (Math.PI * 2 / 240));
-    this.applyDayParams();
-  }
-
-  applyDayParams() {
-    const d = this.dayT;
-    // daylight: wider cone, longer sight, bigger peripheral field
-    for (const v of this.visInstances) {
-      v.coneHalf = 1.0 + 0.45 * d;
-      v.coneRange = 900 + 350 * d;
-      v.nearRadius = 125 + 55 * d;
-    }
-    this.darkAlpha = 0.87 - 0.55 * d;
   }
 
   updatePlayer(dt) {
@@ -673,7 +675,7 @@ CS.MainScene = class extends Phaser.Scene {
       weaponSlot: a.weaponSlot, ammo: a.ammo, reserve: a.reserve,
     }));
     return {
-      kind: 'snap', state: this.state, dayT: Math.round(this.dayT * 1000) / 1000,
+      kind: 'snap', state: this.state, mapMult: this.mapMult || 1,
       scoreBlue: this.scoreBlue, scoreRed: this.scoreRed,
       me: this.guestActor ? this.guestActor.id : null,
       actors,
@@ -694,7 +696,6 @@ CS.MainScene = class extends Phaser.Scene {
       CS.Net.sendInput({ kind: 'in', keys, mouse: { x: input.mouse.x, y: input.mouse.y }, fire: input.mouse.down, slot });
     }
     input.mouse.justDown = false;
-    if (this.netDayT != null) { this.dayT = this.netDayT; this.applyDayParams(); }
     this.applyNetTargets(dt);
     this.updateMotes(dt);
     this.updateVisuals(dt);
@@ -704,8 +705,15 @@ CS.MainScene = class extends Phaser.Scene {
 
   applySnapshot(s) {
     if (this.netRole !== 'guest' || !s || s.kind !== 'snap') return;
+    // map size follows the host
+    if (s.mapMult && s.mapMult !== this.mapMult) {
+      CS.Settings.mapSize = Object.keys(CS.MAP_SCALES).find(k => CS.MAP_SCALES[k] === s.mapMult) || 'small';
+      CS.pendingMapMult = s.mapMult;
+      CS.pendingStart = false;
+      this.scene.restart();
+      return;
+    }
     if (this.player.sprite.body) this.player.sprite.body.enable = false;
-    this.netDayT = s.dayT;
     this.scoreBlue = s.scoreBlue; this.scoreRed = s.scoreRed;
     if (s.state !== this.state) {
       this.state = s.state;
@@ -1228,7 +1236,7 @@ CS.MainScene = class extends Phaser.Scene {
       bot.x = bot.sprite.x; bot.y = bot.sprite.y;
       if (bot.team === 'blue' && bot.alive && bot.vis) {
         bot.visT -= dt;
-        if (bot.visT <= 0) { bot.vis.compute(bot.x, bot.y, bot.angle); bot.visT = 0.1; }
+        if (bot.visT <= 0) { bot.vis.compute(bot.x, bot.y, bot.angle, false, this.elapsed); bot.visT = 0.1; }
         if (bot.vis.polygon.length) this.allyPolys.push(bot.vis.polygon);
       }
     }
@@ -1324,13 +1332,12 @@ CS.MainScene = class extends Phaser.Scene {
 
   drawOverlay(dt) {
     const p = this.player, ctx = this.octx;
-    this.vis.compute(p.x, p.y, p.angle, !p.alive);
+    this.vis.compute(p.x, p.y, p.angle, !p.alive, this.elapsed);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, CS.WORLD_W, CS.WORLD_H);
-    // darkness: deep night -> bright day, warm tint by day
-    const d = this.dayT || 0;
-    ctx.fillStyle = `rgba(${2 + 26 * d}, ${5 + 26 * d}, ${2 + 20 * d}, ${this.darkAlpha})`;
+    // darkness of non-visible area (setting: 0 = clear, 1 = absolute black)
+    ctx.fillStyle = `rgba(2, 5, 2, ${this.darkAlpha})`;
     ctx.fillRect(0, 0, CS.WORLD_W, CS.WORLD_H);
     // erase visibility polygon in soft layers (subtle optics flicker on core)
     ctx.globalCompositeOperation = 'destination-out';
@@ -1589,7 +1596,6 @@ CS.MainScene = class extends Phaser.Scene {
     ui.scoreBlue.textContent = this.scoreBlue;
     ui.scoreRed.textContent = this.scoreRed;
     ui.bots.textContent = this.bots.filter(b => b.alive && b.team === 'red').length;
-    if (ui.dayClock) ui.dayClock.textContent = this.dayT > 0.7 ? 'DAY' : this.dayT > 0.3 ? 'TWILIGHT' : 'NIGHT';
 
     // target zone ring at the cursor: dispersion radius + enemy-in-zone highlight
     const ring = ui.aimRing;

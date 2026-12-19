@@ -52,7 +52,7 @@
     </div>
   </div>
 
-  <div id="dayclock">NIGHT</div>
+  <div id="mp-ingame" class="hidden"></div>
   <div id="killfeed"></div>
 
   <div id="crosshair">
@@ -91,6 +91,25 @@
           <option value="normal" selected>NORMAL</option>
           <option value="hard">HARD</option>
         </select>
+      </div>
+      <div class="set-row">
+        <span class="set-label">MODE</span>
+        <select id="set-mode">
+          <option value="single" selected>SINGLE</option>
+          <option value="multiplayer">MULTIPLAYER</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <span class="set-label">MAP SIZE</span>
+        <select id="set-map">
+          <option value="small" selected>SMALL</option>
+          <option value="medium">MEDIUM</option>
+          <option value="large">LARGE</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <span class="set-label">DARKNESS</span>
+        <input id="set-dark" type="range" min="0" max="1" step="0.01" value="0.87">
       </div>
     </div>
     <button class="btn" id="start-btn">DEPLOY</button>

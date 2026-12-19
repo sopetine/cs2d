@@ -28,6 +28,8 @@ CS.Net = {
       const link = location.origin + location.pathname + '?room=' + code;
       const el = document.getElementById('room-link');
       if (el) { el.textContent = link; el.classList.remove('hidden'); }
+      const gi = document.getElementById('mp-ingame');
+      if (gi) { gi.textContent = 'CO-OP ROOM: ' + link; gi.classList.remove('hidden'); }
       this.status('ROOM OPEN — send the link, then press DEPLOY');
     });
     this.peer.on('connection', conn => this.onConnection(conn));

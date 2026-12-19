@@ -101,9 +101,20 @@ window.addEventListener('DOMContentLoaded', () => {
     CS.Settings.blueBots = Math.max(0, Math.min(5, parseInt(document.getElementById('set-blue').value) || 0));
     CS.Settings.redBots = Math.max(0, Math.min(7, parseInt(document.getElementById('set-red').value) || 0));
     CS.Settings.difficulty = document.getElementById('set-diff').value;
+    CS.Settings.mode = document.getElementById('set-mode').value;
+    CS.Settings.mapSize = document.getElementById('set-map').value;
+    CS.Settings.darkness = parseFloat(document.getElementById('set-dark').value);
   }
+  document.getElementById('set-dark').addEventListener('input', e => {
+    CS.Settings.darkness = parseFloat(e.target.value);
+  });
   document.getElementById('start-btn').addEventListener('click', () => {
     readSettings();
+    if (CS.Settings.mode === 'multiplayer') {
+      if (!CS.Net.role) CS.Net.host();
+    } else if (CS.Net.role && !CS.Net.guestConnected) {
+      CS.Net.role = null; // solo deploy, room not in use
+    }
     document.getElementById('start-screen').classList.add('hidden');
     CS.scene.startGame();
   });

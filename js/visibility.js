@@ -12,7 +12,7 @@ CS.Visibility = class {
     this.origin = { x: 0, y: 0 };
   }
 
-  compute(ox, oy, aimAngle, dead = false) {
+  compute(ox, oy, aimAngle, dead = false, time = 0) {
     this.origin.x = ox; this.origin.y = oy;
     const pts = [];
     const near = dead ? 90 : this.nearRadius;
@@ -20,10 +20,23 @@ CS.Visibility = class {
     const half = dead ? Math.PI : this.coneHalf;
     for (let i = 0; i < this.rays; i++) {
       const a = (i / this.rays) * Math.PI * 2;
-      const inCone = Math.abs(CS.angleDiff(a, aimAngle)) <= half;
-      // peripheral field: smaller and egg-shaped, tapering behind the soldier
-      const nearShape = dead ? 1 : 0.62 + 0.38 * (0.5 + 0.5 * Math.cos(CS.angleDiff(a, aimAngle)));
-      const maxDist = inCone ? range : near * nearShape;
+      let maxDist;
+      if (dead) {
+        maxDist = near;
+      } else {
+        const rel = CS.angleDiff(a, aimAngle);
+        // egg-shaped peripheral field, tapering behind the soldier
+        const nearShape = 0.62 + 0.38 * (0.5 + 0.5 * Math.cos(rel));
+        const nearD = near * nearShape;
+        // soft angular feather at the cone edge instead of a hard geometric step
+        const ar = Math.abs(rel);
+        const feather = 0.25;
+        let coneF = ar <= half ? 1 : ar >= half + feather ? 0 : 1 - (ar - half) / feather;
+        coneF = coneF * coneF * (3 - 2 * coneF); // smoothstep
+        maxDist = nearD + (range - nearD) * coneF;
+        // organic shimmer of the light boundary (slow, subtle)
+        maxDist *= 1 + 0.03 * Math.sin(time * 2.1 + i * 1.7) + 0.018 * Math.sin(time * 4.7 + i * 0.9);
+      }
       const hit = CS.rayWall(ox, oy, a, maxDist);
       if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
       pts.push({ x: hit.x, y: hit.y });
