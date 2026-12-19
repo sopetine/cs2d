@@ -12,14 +12,31 @@ CS.Visibility = class {
     this.origin = { x: 0, y: 0 };
   }
 
+  rayAngles(ox, oy, rays) {
+    const TAU = Math.PI * 2;
+    const angles = [];
+    for (let i = 0; i < rays; i++) angles.push(i / rays * TAU);
+    const epsilon = 0.0002;
+    // Uniform rays alone round off wall corners and fill shadows with light.
+    for (const w of CS.Walls) {
+      const xs = [w.x, w.x + w.w], ys = [w.y, w.y + w.h];
+      for (const x of xs) for (const y of ys) {
+        if (x === ox && y === oy) continue;
+        const base = (Math.atan2(y - oy, x - ox) + TAU) % TAU;
+        angles.push((base - epsilon + TAU) % TAU, base, (base + epsilon) % TAU);
+      }
+    }
+    angles.sort((a, b) => a - b);
+    return angles;
+  }
+
   compute(ox, oy, aimAngle, dead = false, time = 0) {
     this.origin.x = ox; this.origin.y = oy;
     const pts = [];
     const near = dead ? 90 : this.nearRadius;
     const range = dead ? 90 : this.coneRange;
     const half = dead ? Math.PI : this.coneHalf;
-    for (let i = 0; i < this.rays; i++) {
-      const a = (i / this.rays) * Math.PI * 2;
+    for (const a of this.rayAngles(ox, oy, this.rays)) {
       let maxDist;
       if (dead) {
         maxDist = near;
@@ -35,7 +52,7 @@ CS.Visibility = class {
         coneF = coneF * coneF * (3 - 2 * coneF); // smoothstep
         maxDist = nearD + (range - nearD) * coneF;
         // organic shimmer of the light boundary (slow, subtle)
-        maxDist *= 1 + 0.03 * Math.sin(time * 2.1 + i * 1.7) + 0.018 * Math.sin(time * 4.7 + i * 0.9);
+        maxDist *= 1 + 0.015 * Math.sin(time * 2.1 + a * 13) + 0.01 * Math.sin(time * 4.7 + a * 7);
       }
       const hit = CS.rayWall(ox, oy, a, maxDist);
       if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
@@ -54,8 +71,7 @@ CS.Visibility = class {
   /* full-circle raycast polygon: line-of-sight in all directions (muzzle flash) */
   computeCircle(ox, oy, range, rays = 140) {
     const pts = [];
-    for (let i = 0; i < rays; i++) {
-      const a = (i / rays) * Math.PI * 2;
+    for (const a of this.rayAngles(ox, oy, rays)) {
       const hit = CS.rayWall(ox, oy, a, range);
       if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
       pts.push({ x: hit.x, y: hit.y });

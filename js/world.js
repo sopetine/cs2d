@@ -52,7 +52,7 @@ CS.Spawns = [
 CS.PLAYER_SPAWN = { x: 90, y: 560 };
 
 /* Match settings (start screen) + bot difficulty presets */
-CS.Settings = { blueBots: 1, redBots: 4, difficulty: 'normal', mode: 'single', map: 'de_dust2', mapSize: 'small', darkness: 0.87 };
+CS.Settings = { blueBots: 3, redBots: 4, difficulty: 'normal', mode: 'single', map: 'de_dust2', mapSize: 'small', darkness: 0.80 };
 CS.DIFFICULTY = {
   easy:   { aim: 0.45, reaction: 1.8, dmg: 0.7, speed: 0.85, burst: 1.35, detect: 0.8 },
   normal: { aim: 1, reaction: 1, dmg: 1, speed: 1, burst: 1, detect: 1 },
@@ -216,13 +216,29 @@ CS.FlowField = class {
   compute(tx, ty) {
     const gx = Math.max(0, Math.min(this.cols - 1, Math.floor(tx / this.cell)));
     const gy = Math.max(0, Math.min(this.rows - 1, Math.floor(ty / this.cell)));
-    const start = this.idx(gx, gy);
+    let start = this.idx(gx, gy);
+    if (this.blocked[start]) {
+      start = -1;
+      // Actors can stand close to a wall; route to the nearest open cell.
+      for (let radius = 1; radius <= 4 && start < 0; radius++) {
+        for (let oy = -radius; oy <= radius && start < 0; oy++) {
+          for (let ox = -radius; ox <= radius; ox++) {
+            if (Math.max(Math.abs(ox), Math.abs(oy)) !== radius) continue;
+            const nx = gx + ox, ny = gy + oy;
+            if (nx < 0 || ny < 0 || nx >= this.cols || ny >= this.rows) continue;
+            const ni = this.idx(nx, ny);
+            if (!this.blocked[ni]) { start = ni; break; }
+          }
+        }
+      }
+    }
+    if (start < 0) { this.targetCell = -1; this.dist.fill(-1); return; }
     if (start === this.targetCell) return;
     this.targetCell = start;
     this.dist.fill(-1);
     const queue = new Int32Array(this.cols * this.rows);
     let head = 0, tail = 0;
-    if (!this.blocked[start]) { this.dist[start] = 0; queue[tail++] = start; }
+    this.dist[start] = 0; queue[tail++] = start;
     while (head < tail) {
       const cur = queue[head++];
       const cx = cur % this.cols, cy = (cur / this.cols) | 0;

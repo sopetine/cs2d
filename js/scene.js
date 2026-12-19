@@ -34,12 +34,9 @@ CS.MainScene = class extends Phaser.Scene {
     const g = this.add.graphics().setDepth(10);
     this.wallBodies = [];
     for (const w of CS.Walls) {
-      g.fillStyle(0x000000, 0.35); g.fillRect(w.x + 6, w.y + 8, w.w, w.h);          // shadow
+      g.lineStyle(3, 0x000000, 0.22); g.strokeRect(w.x - 1.5, w.y - 1.5, w.w + 3, w.h + 3); // contact shadow
       g.fillStyle(0x333d33, 1); g.fillRect(w.x, w.y, w.w, w.h);                     // base
-      g.fillStyle(0x46524a, 1); g.fillRect(w.x, w.y, w.w, 4);                       // top bevel
-      g.fillStyle(0x3c483e, 1); g.fillRect(w.x, w.y, 4, w.h);                       // left bevel
-      g.fillStyle(0x20281f, 1); g.fillRect(w.x, w.y + w.h - 4, w.w, 4);             // bottom shade
-      g.fillStyle(0x242e24, 1); g.fillRect(w.x + w.w - 4, w.y, 4, w.h);             // right shade
+      g.lineStyle(1, 0x46524a, 0.35); g.strokeRect(w.x + 1.5, w.y + 1.5, w.w - 3, w.h - 3);
       g.lineStyle(1, 0x0c0f0c, 1); g.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
       // rivets along long walls
       g.fillStyle(0x1a211a, 1);
@@ -842,6 +839,19 @@ CS.MainScene = class extends Phaser.Scene {
     }
   }
 
+  navigationDirection(bot, target, dt) {
+    const dx = target.x - bot.x, dy = target.y - bot.y;
+    const td = Math.hypot(dx, dy) || 1;
+    const direct = { x: dx / td, y: dy / td };
+    bot.flowT -= dt;
+    if (!CS.segmentBlocked(bot.x, bot.y, target.x, target.y)) return direct;
+    if (bot.flowT <= 0) {
+      bot.flow.compute(target.x, target.y);
+      bot.flowT = 0.4;
+    }
+    return bot.flow.direction(bot.x, bot.y) || direct;
+  }
+
   updateBot(bot, dt) {
     bot.x = bot.sprite.x; bot.y = bot.sprite.y;
     if (!bot.alive) {
@@ -927,13 +937,10 @@ CS.MainScene = class extends Phaser.Scene {
       if (target) {
         const td = Math.hypot(target.x - bot.x, target.y - bot.y);
         if (!target.isActor && td < 40) { bot.lastKnown = null; bot.scanning = 1 + Math.random(); bot.scanBase = bot.angle; }
-        else if (target.isActor) {
-          bot.flowT -= dt;
-          if (bot.flowT <= 0) { bot.flow.compute(t.x, t.y); bot.flowT = 0.4; }
-          const dir = bot.flow.direction(bot.x, bot.y);
-          if (dir) { dx = dir.x; dy = dir.y; }
-          else { dx = (target.x - bot.x) / (td || 1); dy = (target.y - bot.y) / (td || 1); }
-        } else { dx = (target.x - bot.x) / (td || 1); dy = (target.y - bot.y) / (td || 1); }
+        else {
+          const dir = this.navigationDirection(bot, target, dt);
+          dx = dir.x; dy = dir.y;
+        }
       } else {
         if (bot.scanning > 0) {
           // idle scan: sweep gaze, hold position
@@ -951,7 +958,10 @@ CS.MainScene = class extends Phaser.Scene {
             bot.patrolTarget = null;
             bot.scanning = 1.5 + Math.random() * 2;
             bot.scanBase = bot.angle;
-          } else { dx = (bot.patrolTarget.x - bot.x) / td; dy = (bot.patrolTarget.y - bot.y) / td; }
+          } else {
+            const dir = this.navigationDirection(bot, bot.patrolTarget, dt);
+            dx = dir.x; dy = dir.y;
+          }
         }
       }
       if (dx || dy) {
@@ -1362,6 +1372,31 @@ CS.MainScene = class extends Phaser.Scene {
     return false;
   }
 
+  appendPolygon(ctx, pts, ox, oy, scale = 1) {
+    if (!pts.length) return;
+    ctx.moveTo(ox + (pts[0].x - ox) * scale, oy + (pts[0].y - oy) * scale);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(ox + (pts[i].x - ox) * scale, oy + (pts[i].y - oy) * scale);
+    }
+    ctx.closePath();
+  }
+
+  polygonPath(ctx, pts, ox, oy, scale = 1) {
+    ctx.beginPath();
+    this.appendPolygon(ctx, pts, ox, oy, scale);
+  }
+
+  clipVisible(ctx) {
+    const p = this.player;
+    ctx.beginPath();
+    this.appendPolygon(ctx, this.vis.polygon, p.x, p.y);
+    for (const bot of this.bots) {
+      if (bot.team === 'blue' && bot.alive && bot.vis) this.appendPolygon(ctx, bot.vis.polygon, bot.x, bot.y);
+    }
+    if (this.flashPoly) this.appendPolygon(ctx, this.flashPoly, p.x, p.y);
+    ctx.clip();
+  }
+
   drawOverlay(dt) {
     const p = this.player, ctx = this.octx;
     this.vis.compute(p.x, p.y, p.angle, !p.alive, this.elapsed);
@@ -1375,10 +1410,12 @@ CS.MainScene = class extends Phaser.Scene {
     ctx.globalCompositeOperation = 'destination-out';
     const flicker = 0.97 + 0.03 * Math.sin(this.elapsed * 23);
     const layers = [
-      [1.16, 0.04], [1.12, 0.06], [1.09, 0.09], [1.065, 0.13],
-      [1.045, 0.18], [1.025, 0.26], [1.012, 0.40], [0.99, flicker],
+      [1, 0.18 * flicker], [0.995, 0.15], [0.985, 0.18], [0.97, 0.24],
+      [0.94, 0.32], [0.88, 0.42], [0.75, 0.55], [0.60, 0.65],
     ];
+    ctx.filter = 'none';
     for (const [scale, alpha] of layers) {
+      ctx.filter = scale === 1 ? 'blur(3px)' : 'none';
       const pts = this.vis.scaledPoints(scale);
       ctx.fillStyle = `rgba(0,0,0,${alpha})`;
       ctx.beginPath();
@@ -1387,11 +1424,12 @@ CS.MainScene = class extends Phaser.Scene {
       ctx.closePath();
       ctx.fill();
     }
+    ctx.filter = 'none';
     // allied bot optics share their vision with the player
     for (const bot of this.bots) {
       if (bot.team !== 'blue' || !bot.alive || !bot.vis || !bot.vis.polygon.length) continue;
       const pts = bot.vis.polygon;
-      for (const [scale, alpha] of [[1.06, 0.22], [1.0, 0.8]]) {
+      for (const [scale, alpha] of [[1, 0.18], [0.99, 0.18], [0.95, 0.35], [0.85, 0.55], [0.70, 0.65]]) {
         ctx.fillStyle = `rgba(0,0,0,${alpha})`;
         ctx.beginPath();
         ctx.moveTo(bot.x + (pts[0].x - bot.x) * scale, bot.y + (pts[0].y - bot.y) * scale);
@@ -1405,7 +1443,7 @@ CS.MainScene = class extends Phaser.Scene {
       const f = this.muzzleIllum / this.muzzleIllumMax;
       const a = 0.92 * f * f;
       const pts = this.flashPoly;
-      for (const [scale, mul] of [[1.07, 0.3], [1.0, 1]]) {
+      for (const [scale, mul] of [[1, 0.25], [0.985, 0.35], [0.95, 0.55], [0.85, 0.8]]) {
         ctx.fillStyle = `rgba(0,0,0,${a * mul})`;
         ctx.beginPath();
         ctx.moveTo(p.x + (pts[0].x - p.x) * scale, p.y + (pts[0].y - p.y) * scale);
@@ -1417,11 +1455,7 @@ CS.MainScene = class extends Phaser.Scene {
     // light falloff inside the cone (darken far end smoothly)
     ctx.globalCompositeOperation = 'source-over';
     ctx.save();
-    const core = this.vis.scaledPoints(0.99);
-    ctx.beginPath();
-    ctx.moveTo(core[0].x, core[0].y);
-    for (let i = 1; i < core.length; i++) ctx.lineTo(core[i].x, core[i].y);
-    ctx.closePath();
+    this.polygonPath(ctx, this.vis.polygon, p.x, p.y, 0.99);
     ctx.clip();
     const lg = ctx.createRadialGradient(p.x, p.y, 60, p.x, p.y, this.vis.coneRange);
     lg.addColorStop(0, 'rgba(2,5,2,0)');
@@ -1431,7 +1465,10 @@ CS.MainScene = class extends Phaser.Scene {
     ctx.fillRect(0, 0, CS.WORLD_W, CS.WORLD_H);
     ctx.restore();
 
-    // drifting haze
+    // Atmospheric light is clipped to the player's line of sight.
+    ctx.save();
+    this.polygonPath(ctx, this.vis.polygon, p.x, p.y);
+    ctx.clip();
     for (const h of this.haze) {
       const hg = ctx.createRadialGradient(h.x, h.y, 1, h.x, h.y, h.r);
       hg.addColorStop(0, 'rgba(80,100,80,0.035)');
@@ -1439,7 +1476,6 @@ CS.MainScene = class extends Phaser.Scene {
       ctx.fillStyle = hg;
       ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2); ctx.fill();
     }
-
     ctx.globalCompositeOperation = 'lighter';
     // optics glow around player
     const og = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 190);
@@ -1447,8 +1483,14 @@ CS.MainScene = class extends Phaser.Scene {
     og.addColorStop(1, 'rgba(90,140,110,0)');
     ctx.fillStyle = og;
     ctx.beginPath(); ctx.arc(p.x, p.y, 190, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
     // warm muzzle-light tint while the flash polygon is active
     if (this.flashPoly) {
+      ctx.save();
+      this.polygonPath(ctx, this.flashPoly, p.x, p.y);
+      ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
       const f = this.muzzleIllum / this.muzzleIllumMax;
       const wr = this.muzzleIllumR * 0.55;
       const wg = ctx.createRadialGradient(p.x, p.y, 10, p.x, p.y, wr);
@@ -1456,7 +1498,11 @@ CS.MainScene = class extends Phaser.Scene {
       wg.addColorStop(1, 'rgba(255,200,130,0)');
       ctx.fillStyle = wg;
       ctx.beginPath(); ctx.arc(p.x, p.y, wr, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     }
+    ctx.save();
+    this.clipVisible(ctx);
+    ctx.globalCompositeOperation = 'lighter';
     // bullet tracers (visible even in darkness): glow + core
     for (const b of this.bullets) {
       if (!this.pointVisible(b.x, b.y) && !this.pointVisible(b.px, b.py)) continue;
@@ -1520,6 +1566,8 @@ CS.MainScene = class extends Phaser.Scene {
       ctx.fillStyle = grad;
       ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, Math.PI * 2); ctx.fill();
     }
+    ctx.restore();
+    ctx.globalCompositeOperation = 'lighter';
     // knife swings
     for (let i = this.swings.length - 1; i >= 0; i--) {
       const s = this.swings[i];
