@@ -86,8 +86,6 @@ CS.MainScene = class extends Phaser.Scene {
       feed: document.getElementById('killfeed'),
       crosshair: document.getElementById('crosshair'),
       aimRing: document.getElementById('aim-ring'),
-      chT: document.querySelector('.ch-t'), chB: document.querySelector('.ch-b'),
-      chL: document.querySelector('.ch-l'), chR: document.querySelector('.ch-r'),
       hitmarker: document.getElementById('hitmarker'),
       vignette: document.getElementById('vignette'),
       kia: document.getElementById('kia-note'),
@@ -921,9 +919,10 @@ CS.MainScene = class extends Phaser.Scene {
       } else img.setVisible(false);
     }
 
-    // bot visibility: only inside the vision polygon, or briefly revealed by the muzzle flash
+    // bot visibility: vision polygon, or the muzzle-flash polygon (line of sight, all directions)
     const flashF = this.muzzleIllum > 0 ? this.muzzleIllum / this.muzzleIllumMax : 0;
-    const flashR = this.muzzleIllumR * flashF;
+    const flashR = this.muzzleIllumR * (0.35 + 0.65 * flashF);
+    this.flashPoly = flashF > 0 ? this.vis.computeCircle(p.x, p.y, flashR) : null;
     for (const bot of this.bots) {
       bot.x = bot.sprite.x; bot.y = bot.sprite.y;
       bot.shadow.setPosition(bot.x, bot.y + 6);
@@ -932,7 +931,7 @@ CS.MainScene = class extends Phaser.Scene {
         bot.aura.setPosition(bot.x, bot.y);
         bot.aura.setAlpha(0.32 + 0.12 * Math.sin(this.elapsed * 4 + bot.phase));
       }
-      const inFlash = flashF > 0 && Math.hypot(bot.x - p.x, bot.y - p.y) < flashR;
+      const inFlash = this.flashPoly && this.vis.containsIn(this.flashPoly, bot.x, bot.y);
       const visible = (bot.alive || bot.dying > 0) && (this.vis.contains(bot.x, bot.y) || inFlash);
       bot.sprite.setVisible(visible);
       bot.shadow.setVisible(visible);
@@ -1030,17 +1029,19 @@ CS.MainScene = class extends Phaser.Scene {
       ctx.closePath();
       ctx.fill();
     }
-    // muzzle flash: brief 360° illumination around the player (reveals area behind)
-    if (this.muzzleIllum > 0) {
+    // muzzle flash: brief 360° illumination, but only line-of-sight (walls block it)
+    if (this.flashPoly) {
       const f = this.muzzleIllum / this.muzzleIllumMax;
-      const r = this.muzzleIllumR * (0.35 + 0.65 * f);
       const a = 0.92 * f * f;
-      const mg = ctx.createRadialGradient(p.x, p.y, 20, p.x, p.y, r);
-      mg.addColorStop(0, `rgba(0,0,0,${a})`);
-      mg.addColorStop(0.65, `rgba(0,0,0,${a * 0.6})`);
-      mg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = mg;
-      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+      const pts = this.flashPoly;
+      for (const [scale, mul] of [[1.07, 0.3], [1.0, 1]]) {
+        ctx.fillStyle = `rgba(0,0,0,${a * mul})`;
+        ctx.beginPath();
+        ctx.moveTo(p.x + (pts[0].x - p.x) * scale, p.y + (pts[0].y - p.y) * scale);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(p.x + (pts[i].x - p.x) * scale, p.y + (pts[i].y - p.y) * scale);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     // light falloff inside the cone (darken far end smoothly)
     ctx.globalCompositeOperation = 'source-over';
@@ -1224,13 +1225,6 @@ CS.MainScene = class extends Phaser.Scene {
     ui.scoreBlue.textContent = this.scoreBlue;
     ui.scoreRed.textContent = this.scoreRed;
     ui.bots.textContent = this.bots.filter(b => b.alive).length;
-
-    // dynamic crosshair gap from spread
-    const gap = 5 + this.currentSpread() * 620;
-    ui.chT.style.top = (-gap - 8) + 'px';
-    ui.chB.style.top = gap + 'px';
-    ui.chL.style.left = (-gap - 8) + 'px';
-    ui.chR.style.left = gap + 'px';
 
     // target zone ring at the cursor: dispersion radius + enemy-in-zone highlight
     const ring = ui.aimRing;

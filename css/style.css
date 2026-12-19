@@ -104,9 +104,6 @@ html, body {
   width: 0; height: 0;
   transform: translate(-50%, -50%);
 }
-.ch { position: absolute; background: var(--phosphor); box-shadow: 0 0 4px var(--phosphor); }
-.ch-t, .ch-b { width: 2px; height: 8px; left: -1px; }
-.ch-l, .ch-r { height: 2px; width: 8px; top: -1px; }
 /* target zone: shot dispersion radius at cursor distance */
 #aim-ring {
   position: absolute; left: 0; top: 0;
@@ -208,4 +205,3 @@ html, body {
 #reload-fill { height: 100%; background: var(--amber); width: 0%; }
 #score-progress { width: 160px; height: 6px; margin: 6px 0 0 auto; border: 1px solid var(--border); }
 #score-progress-fill { height: 100%; background: var(--blue); box-shadow: 0 0 6px var(--blue); width: 0%; transition: width 0.2s; }
-.ch-dot { width: 2px; height: 2px; left: -1px; top: -1px; }
