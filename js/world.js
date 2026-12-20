@@ -54,7 +54,7 @@ CS.Spawns = [
 CS.PLAYER_SPAWN = { x: 90, y: 560 };
 
 /* Match settings (start screen) + bot difficulty presets */
-CS.Settings = { blueBots: 3, redBots: 4, difficulty: 'normal', mode: 'single', map: 'de_dust2', mapSize: 'small', darkness: 0.80 };
+CS.Settings = { blueBots: 3, redBots: 4, difficulty: 'normal', mode: 'single', map: 'de_dust2', mapSize: 'small', darkness: 0.80, timeOfDay: 'day' };
 CS.DIFFICULTY = {
   easy:   { aim: 0.45, reaction: 1.8, dmg: 0.7, speed: 0.85, burst: 1.35, detect: 0.8 },
   normal: { aim: 1, reaction: 1, dmg: 1, speed: 1, burst: 1, detect: 1 },

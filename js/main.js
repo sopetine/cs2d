@@ -13,6 +13,7 @@ window.addEventListener('DOMContentLoaded', () => {
     height: CS.VIEW_H,
     parent: 'stage',
     backgroundColor: '#1a140e',
+    render: { antialias: false, roundPixels: true, pixelArt: true },
     physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
     scene: [CS.MainScene],
     audio: { noAudio: true },
@@ -103,6 +104,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (e.code === 'Digit1' || e.code === 'Numpad1') CS.scene.switchWeapon(1);
     if (e.code === 'Digit2' || e.code === 'Numpad2') CS.scene.switchWeapon(2);
     if (e.code === 'Digit3' || e.code === 'Numpad3') CS.scene.switchWeapon(3);
+    if (e.code === 'KeyT') CS.scene.toggleDayNight();
   });
   window.addEventListener('keyup', e => { input.keys[e.code] = false; });
   window.addEventListener('blur', () => { input.keys = {}; input.mouse.down = false; });
@@ -116,9 +118,15 @@ window.addEventListener('DOMContentLoaded', () => {
     CS.Settings.map = document.getElementById('set-map-choice').value;
     CS.Settings.mapSize = document.getElementById('set-map').value;
     CS.Settings.darkness = parseFloat(document.getElementById('set-dark').value);
+    CS.Settings.timeOfDay = document.getElementById('set-time').value;
   }
   document.getElementById('set-dark').addEventListener('input', e => {
     CS.Settings.darkness = parseFloat(e.target.value);
+    if (CS.scene) CS.scene.applyDayParams();
+  });
+  document.getElementById('set-time').addEventListener('change', e => {
+    if (CS.scene) CS.scene.setTimeOfDay(e.target.value);
+    else CS.Settings.timeOfDay = e.target.value;
   });
   document.getElementById('start-btn').addEventListener('click', () => {
     readSettings();

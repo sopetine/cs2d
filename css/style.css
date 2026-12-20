@@ -32,7 +32,7 @@ html, body {
   width: 100% !important;
   height: 100% !important;
 }
-#stage canvas#game-canvas { position: absolute; }
+#stage canvas#game-canvas { position: absolute; image-rendering: pixelated; }
 /* Phaser creates its canvas inside #stage; fx-overlay must sit above it */
 #fx-overlay { z-index: 5; pointer-events: none; }
 

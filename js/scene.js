@@ -105,7 +105,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.vis = new CS.Visibility();
     this.visInstances = [this.vis];
     this.allyPolys = [];
-    this.darkAlpha = CS.Settings.darkness;
+    this.applyDayParams();
 
     // ---- input refs ----
     this.ui = {
@@ -562,8 +562,8 @@ CS.MainScene = class extends Phaser.Scene {
     this.elapsed += dt;
     this.updateCamera(dt);
     if (CS.updateMouseWorld) CS.updateMouseWorld();
+    this.applyDayParams();
     if (this.netRole === 'guest') { this.updateGuest(dt); return; }
-    this.darkAlpha = CS.Settings.darkness;
     const input = CS.Input;
 
     if (this.state === 'playing') {
@@ -595,6 +595,32 @@ CS.MainScene = class extends Phaser.Scene {
     }
 
     input.mouse.justDown = false;
+  }
+
+  applyDayParams() {
+    const day = CS.Settings.timeOfDay === 'day';
+    for (const v of this.visInstances) {
+      v.coneHalf = day ? 1.45 : 1.0;
+      v.coneRange = day ? 1250 : 900;
+      v.nearRadius = day ? 180 : 125;
+    }
+    this.darkAlpha = day ? Math.min(CS.Settings.darkness, 0.25) : CS.Settings.darkness;
+  }
+
+  setTimeOfDay(value) {
+    if (value !== 'day' && value !== 'night') return;
+    if (this.netRole === 'guest') {
+      CS.Net.sendInput({ kind: 'dayNight', timeOfDay: value });
+      return;
+    }
+    CS.Settings.timeOfDay = value;
+    this.applyDayParams();
+    const select = document.getElementById('set-time');
+    if (select) select.value = value;
+  }
+
+  toggleDayNight() {
+    this.setTimeOfDay(CS.Settings.timeOfDay === 'day' ? 'night' : 'day');
   }
 
   updatePlayer(dt) {
@@ -713,6 +739,10 @@ CS.MainScene = class extends Phaser.Scene {
   }
 
   onRemoteInput(data) {
+    if (data && data.kind === 'dayNight') {
+      this.setTimeOfDay(data.timeOfDay);
+      return;
+    }
     if (data && data.kind === 'in') this.remoteInput = data;
   }
 
@@ -762,6 +792,7 @@ CS.MainScene = class extends Phaser.Scene {
     }));
     return {
       kind: 'snap', state: this.state, map: this.mapId || CS.Settings.map || 'cs2d', mapMult: this.mapMult || 1,
+      timeOfDay: CS.Settings.timeOfDay,
       scoreBlue: this.scoreBlue, scoreRed: this.scoreRed,
       me: this.guestActor ? this.guestActor.id : null,
       actors,
@@ -791,6 +822,12 @@ CS.MainScene = class extends Phaser.Scene {
 
   applySnapshot(s) {
     if (this.netRole !== 'guest' || !s || s.kind !== 'snap') return;
+    if (s.timeOfDay === 'day' || s.timeOfDay === 'night') {
+      CS.Settings.timeOfDay = s.timeOfDay;
+      this.applyDayParams();
+      const timeSelect = document.getElementById('set-time');
+      if (timeSelect) timeSelect.value = s.timeOfDay;
+    }
     // map and size follow the host
     const nextMap = CS.MAPS[s.map] ? s.map : 'cs2d';
     const nextMult = s.mapMult || 1;
