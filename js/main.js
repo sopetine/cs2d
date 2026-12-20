@@ -168,6 +168,10 @@ window.addEventListener('DOMContentLoaded', () => {
     if (e.code === 'KeyR') CS.scene.tryReload();
     if (e.code === 'KeyG') CS.scene.quickGrenade();
     if (e.code === 'Escape') CS.scene.togglePause();
+    if (e.code === 'Enter' && CS.scene.state !== 'menu') {
+      e.preventDefault();
+      CS.scene.returnToMenu();
+    }
     if (e.code === 'Digit1' || e.code === 'Numpad1') CS.scene.switchWeapon(1);
     if (e.code === 'Digit2' || e.code === 'Numpad2') CS.scene.switchWeapon(2);
     if (e.code === 'Digit3' || e.code === 'Numpad3') CS.scene.switchWeapon(3);

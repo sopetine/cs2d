@@ -1533,9 +1533,16 @@ CS.MainScene = class extends Phaser.Scene {
 
   eraseSoftPolygon(ctx, basePts, ox, oy, offsetPoints, strength = 1) {
     if (!basePts || !basePts.length) return;
-    // Offset raycasts approximate a finite light source; the exact polygon
-    // is drawn last so wall edges remain sharp instead of leaking light.
-    const layers = [[8, 0, 7, 0.12], [-8, 0, 7, 0.12], [0, 8, 7, 0.12], [0, -8, 7, 0.12]];
+    // Blur only the open-space perimeter. The wall-raycast bounds clip keeps
+    // shadows behind walls sharp, while the exact core is drawn afterwards.
+    let maxRange = 0;
+    for (const pt of basePts) maxRange = Math.max(maxRange, Math.hypot(pt.x - ox, pt.y - oy));
+    const bounds = this.vis.computeCircle(ox, oy, maxRange + 64, 64, true);
+    ctx.save();
+    ctx.beginPath();
+    this.appendPolygon(ctx, bounds, ox, oy);
+    ctx.clip();
+    const layers = [[12, 0, 18, 0.16], [-12, 0, 18, 0.16], [0, 12, 18, 0.16], [0, -12, 18, 0.16]];
     for (const [dx, dy, blur, alpha] of layers) {
       const x = ox + dx, y = oy + dy;
       const pts = CS.collidesWall(x, y, 2) ? basePts : offsetPoints(x, y);
@@ -1546,29 +1553,10 @@ CS.MainScene = class extends Phaser.Scene {
       ctx.fill();
     }
     ctx.filter = 'none';
+    ctx.restore();
     ctx.fillStyle = `rgba(0,0,0,${0.62 * strength})`;
     this.polygonPath(ctx, basePts, ox, oy);
     ctx.fill();
-  }
-
-  eraseRearPenumbra(ctx, basePts, p) {
-    if (!p.alive || !basePts || !basePts.length) return;
-    const range = 450;
-    const circle = this.vis.computeCircle(p.x, p.y, range, 64, true);
-    ctx.save();
-    ctx.beginPath();
-    this.appendPolygon(ctx, circle, p.x, p.y);
-    this.appendPolygon(ctx, basePts, p.x, p.y);
-    // Lighten only the annulus outside the core; wall raycasts preserve shadows.
-    ctx.clip('evenodd');
-    const gradient = ctx.createRadialGradient(p.x, p.y, 40, p.x, p.y, range);
-    gradient.addColorStop(0, 'rgba(0,0,0,0.86)');
-    gradient.addColorStop(0.25, 'rgba(0,0,0,0.64)');
-    gradient.addColorStop(0.65, 'rgba(0,0,0,0.26)');
-    gradient.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(p.x - range, p.y - range, range * 2, range * 2);
-    ctx.restore();
   }
 
   drawReloadIndicator(ctx) {
@@ -1611,7 +1599,6 @@ CS.MainScene = class extends Phaser.Scene {
     light.globalCompositeOperation = 'destination-out';
     this.eraseSoftPolygon(light, this.vis.polygon, p.x, p.y,
       (x, y) => this.vis.computePoints(x, y, p.angle, !p.alive, this.elapsed, 80, false), 1);
-    this.eraseRearPenumbra(light, this.vis.polygon, p);
     // allied bot optics share their vision with the player
     for (const bot of this.bots) {
       if (bot.team !== 'blue' || !bot.alive || !bot.vis || !bot.vis.polygon.length) continue;
@@ -1880,6 +1867,16 @@ CS.MainScene = class extends Phaser.Scene {
         ring.classList.toggle('on-target', onTarget);
       }
     }
+  }
+
+  returnToMenu() {
+    this.state = 'menu';
+    this.targeting = false;
+    CS.Input.mouse.down = false;
+    CS.Input.mouse.justDown = false;
+    document.getElementById('end-screen').classList.add('hidden');
+    document.getElementById('pause-screen').classList.add('hidden');
+    document.getElementById('start-screen').classList.remove('hidden');
   }
 
   togglePause() {

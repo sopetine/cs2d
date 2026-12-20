@@ -101,16 +101,14 @@ test('reload indicator is a compact world-space bar beside the player', () => {
   assert.ok(x >= 100 && x <= 140 && y < 200 && width <= 40, 'indicator must stay beside the sprite');
 });
 
-test('rear penumbra is clipped outside the current visibility polygon', () => {
+test('soft light is wall-clipped and the distant rear annulus is gone', () => {
   const scene = new CS.MainScene();
   const calls = [];
-  const gradient = { addColorStop(...args) { calls.push(['stop', ...args]); } };
   const ctx = {
     save() { calls.push(['save']); }, restore() { calls.push(['restore']); },
     beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
-    clip(mode) { calls.push(['clip', mode]); },
-    createRadialGradient(...args) { calls.push(['gradient', ...args]); return gradient; },
-    fillRect(...args) { calls.push(['fillRect', ...args]); },
+    clip() { calls.push(['clip']); },
+    fill() { calls.push(['fill', this.filter, this.fillStyle]); },
   };
   scene.vis = {
     computeCircle(...args) {
@@ -118,12 +116,50 @@ test('rear penumbra is clipped outside the current visibility polygon', () => {
       return [{ x: 1, y: 1 }, { x: 2, y: 2 }];
     },
   };
-  const p = { alive: true, x: 100, y: 200, angle: 0 };
-  scene.eraseRearPenumbra(ctx, [{ x: 3, y: 3 }, { x: 4, y: 4 }], p);
-  assert.ok(calls.some(c => c[0] === 'clip' && c[1] === 'evenodd'), 'the core polygon must remain untouched');
-  assert.ok(calls.some(c => c[0] === 'circle' && c[1] === 100 && c[2] === 200 && c[3] === 450), 'the penumbra must be wall-clipped');
-  assert.ok(calls.some(c => c[0] === 'gradient' && c[1] === 100 && c[2] === 200), 'the falloff must be centered on the player');
-  assert.ok(calls.some(c => c[0] === 'fillRect'), 'the rear gradient should be painted');
+  const base = [{ x: 100, y: 200 }, { x: 300, y: 200 }, { x: 300, y: 400 }, { x: 100, y: 400 }];
+  scene.eraseSoftPolygon(ctx, base, 100, 200, () => base);
+  assert.ok(calls.some(c => c[0] === 'clip'), 'soft layers must be clipped by wall raycasts');
+  assert.ok(calls.some(c => c[0] === 'circle' && c[3] > 200), 'the clip must cover the soft edge');
+  assert.ok(calls.some(c => c[0] === 'fill' && /blur[(]/.test(c[1] || '')), 'open edges need a blur');
+  assert.ok(calls.some(c => c[0] === 'fill' && c[1] === 'none'), 'the exact core must stay sharp');
+  const source = fs.readFileSync(path.join(root, 'js/scene.js'), 'utf8');
+  assert.ok(!source.includes('eraseRearPenumbra'), 'the distant rear light pass must be removed');
+});
+
+test('returnToMenu leaves gameplay and shows the settings screen', () => {
+  const scene = new CS.MainScene();
+  const previousDocument = global.document;
+  const previousInput = CS.Input;
+  const elements = Object.fromEntries(['start-screen', 'end-screen', 'pause-screen'].map(id => [id, {
+    classes: new Set(id === 'start-screen' ? ['hidden'] : []),
+    classList: {
+      add(name) { this.owner.classes.add(name); },
+      remove(name) { this.owner.classes.delete(name); },
+    },
+  }]));
+  for (const element of Object.values(elements)) element.classList.owner = element;
+  global.document = { getElementById(id) { return elements[id] || null; } };
+  CS.Input = { mouse: { down: true, justDown: true } };
+  scene.state = 'playing';
+  scene.targeting = true;
+  try {
+    scene.returnToMenu();
+    assert.equal(scene.state, 'menu');
+    assert.equal(scene.targeting, false);
+    assert.equal(CS.Input.mouse.down, false);
+    assert.equal(CS.Input.mouse.justDown, false);
+    assert.ok(!elements['start-screen'].classes.has('hidden'));
+    assert.ok(elements['end-screen'].classes.has('hidden'));
+    assert.ok(elements['pause-screen'].classes.has('hidden'));
+    const boot = fs.readFileSync(path.join(root, 'js/main.js'), 'utf8');
+    assert.match(boot, /e[.]code === 'Enter'/);
+    assert.match(boot, /returnToMenu/);
+  } finally {
+    if (previousDocument === undefined) delete global.document;
+    else global.document = previousDocument;
+    if (previousInput === undefined) delete CS.Input;
+    else CS.Input = previousInput;
+  }
 });
 
 test('bot profiles produce different navigation routes', () => {
