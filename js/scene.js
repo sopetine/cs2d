@@ -31,7 +31,7 @@ CS.MainScene = class extends Phaser.Scene {
       CS.game.scale.resize(CS.VIEW_W, CS.VIEW_H);
       window.dispatchEvent(new Event('resize'));
     } else if (this.mapMult == null) {
-      this.mapMult = 1;
+      this.mapMult = CS.MAP_SCALES[CS.Settings.mapSize] || 1;
       this.mapId = CS.MAPS[CS.Settings.map] ? CS.Settings.map : 'cs2d';
       CS.Settings.map = this.mapId;
       CS.setMap(this.mapId, this.mapMult);
@@ -105,7 +105,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.vis = new CS.Visibility();
     this.visInstances = [this.vis];
     this.allyPolys = [];
-    this.applyDayParams();
+    this.applyLightingParams();
 
     // ---- input refs ----
     this.ui = {
@@ -231,9 +231,11 @@ CS.MainScene = class extends Phaser.Scene {
     const eliteIdx = CS.Settings.redBots > 0 ? Math.floor(Math.random() * CS.Settings.redBots) : -1;
     const profileOffset = Math.floor(Math.random() * CS.BOT_PROFILES.length);
     let botIndex = 0;
-    let deploymentIndex = 1;
+    let blueDeploymentIndex = 0;
+    let redDeploymentIndex = 0;
     const spawnBot = (team, i, name) => {
-      const sp = this.pickInitialSpawn(team, usedSpawns, deploymentIndex++);
+      const deploymentIndex = team === 'blue' ? blueDeploymentIndex++ : redDeploymentIndex++;
+      const sp = this.pickInitialSpawn(team, usedSpawns, deploymentIndex);
       usedSpawns.push(sp);
       const profile = CS.BOT_PROFILES[(botIndex + profileOffset) % CS.BOT_PROFILES.length];
       botIndex++;
@@ -276,10 +278,10 @@ CS.MainScene = class extends Phaser.Scene {
       bot.patrolTarget = patrol;
       bot.patrolT = bot.patrolDuration;
       bot.scanning = bot.initialScan;
-      bot.angle = Math.atan2(patrol.y - bot.y, patrol.x - bot.x);
+      const initialAngle = Math.atan2(patrol.y - bot.y, patrol.x - bot.x);
+      bot.angle = bot.sprite.rotation || 0;
       bot.aimAngle = bot.angle;
-      bot.scanBase = bot.angle;
-      bot.sprite.setRotation(bot.angle);
+      bot.scanBase = initialAngle;
       bot.flowT = 0;
     }
     if (this.netRole === 'host' && CS.Net.guestConnected) { this.guestActor = null; this.onGuestJoined(); }
@@ -562,7 +564,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.elapsed += dt;
     this.updateCamera(dt);
     if (CS.updateMouseWorld) CS.updateMouseWorld();
-    this.applyDayParams();
+    this.applyLightingParams();
     if (this.netRole === 'guest') { this.updateGuest(dt); return; }
     const input = CS.Input;
 
@@ -597,30 +599,13 @@ CS.MainScene = class extends Phaser.Scene {
     input.mouse.justDown = false;
   }
 
-  applyDayParams() {
-    const day = CS.Settings.timeOfDay === 'day';
+  applyLightingParams() {
     for (const v of this.visInstances) {
-      v.coneHalf = day ? 1.45 : 1.0;
-      v.coneRange = day ? 1250 : 900;
-      v.nearRadius = day ? 180 : 125;
+      v.coneHalf = 1.0;
+      v.coneRange = 900;
+      v.nearRadius = 125;
     }
-    this.darkAlpha = day ? Math.min(CS.Settings.darkness, 0.25) : CS.Settings.darkness;
-  }
-
-  setTimeOfDay(value) {
-    if (value !== 'day' && value !== 'night') return;
-    if (this.netRole === 'guest') {
-      CS.Net.sendInput({ kind: 'dayNight', timeOfDay: value });
-      return;
-    }
-    CS.Settings.timeOfDay = value;
-    this.applyDayParams();
-    const select = document.getElementById('set-time');
-    if (select) select.value = value;
-  }
-
-  toggleDayNight() {
-    this.setTimeOfDay(CS.Settings.timeOfDay === 'day' ? 'night' : 'day');
+    this.darkAlpha = CS.Settings.darkness;
   }
 
   updatePlayer(dt) {
@@ -739,10 +724,6 @@ CS.MainScene = class extends Phaser.Scene {
   }
 
   onRemoteInput(data) {
-    if (data && data.kind === 'dayNight') {
-      this.setTimeOfDay(data.timeOfDay);
-      return;
-    }
     if (data && data.kind === 'in') this.remoteInput = data;
   }
 
@@ -778,8 +759,7 @@ CS.MainScene = class extends Phaser.Scene {
     if (len > 0) { dx /= len; dy /= len; }
     a.sprite.setVelocity(dx * spd, dy * spd);
     const m = inp.mouse || { x: a.x + 100, y: a.y };
-    a.angle = Math.atan2(m.y - a.y, m.x - a.x);
-    a.sprite.setRotation(a.angle);
+    CS.turnActor(a, Math.atan2(m.y - a.y, m.x - a.x), dt);
     if (inp.fire) this.tryFire(a, this.getAimPoint(a, m));
   }
 
@@ -792,7 +772,6 @@ CS.MainScene = class extends Phaser.Scene {
     }));
     return {
       kind: 'snap', state: this.state, map: this.mapId || CS.Settings.map || 'cs2d', mapMult: this.mapMult || 1,
-      timeOfDay: CS.Settings.timeOfDay,
       scoreBlue: this.scoreBlue, scoreRed: this.scoreRed,
       me: this.guestActor ? this.guestActor.id : null,
       actors,
@@ -822,12 +801,6 @@ CS.MainScene = class extends Phaser.Scene {
 
   applySnapshot(s) {
     if (this.netRole !== 'guest' || !s || s.kind !== 'snap') return;
-    if (s.timeOfDay === 'day' || s.timeOfDay === 'night') {
-      CS.Settings.timeOfDay = s.timeOfDay;
-      this.applyDayParams();
-      const timeSelect = document.getElementById('set-time');
-      if (timeSelect) timeSelect.value = s.timeOfDay;
-    }
     // map and size follow the host
     const nextMap = CS.MAPS[s.map] ? s.map : 'cs2d';
     const nextMult = s.mapMult || 1;
@@ -975,12 +948,22 @@ CS.MainScene = class extends Phaser.Scene {
     const td = Math.hypot(dx, dy) || 1;
     const direct = { x: dx / td, y: dy / td };
     bot.flowT -= dt;
-    if (!CS.segmentBlocked(bot.x, bot.y, target.x, target.y)) return direct;
-    if (bot.flowT <= 0) {
-      bot.flow.compute(target.x, target.y);
-      bot.flowT = 0.4;
+    let direction = direct;
+    if (CS.segmentBlocked(bot.x, bot.y, target.x, target.y)) {
+      if (bot.flowT <= 0) {
+        bot.flow.compute(target.x, target.y);
+        bot.flowT = 0.4;
+      }
+      direction = bot.flow.direction(bot.x, bot.y) || direct;
     }
-    return bot.flow.direction(bot.x, bot.y) || direct;
+    let bend = 0;
+    if (bot.profile === 'flanker') bend = 0.35 * (bot.strafeDir || 1);
+    else if (bot.profile === 'careful') bend = 0.12 * Math.sin((this.elapsed || 0) * 1.7 + (bot.phase || 0));
+    if (bend) {
+      const c = Math.cos(bend), s = Math.sin(bend);
+      direction = { x: direction.x * c - direction.y * s, y: direction.x * s + direction.y * c };
+    }
+    return direction;
   }
 
   updateBot(bot, dt) {
@@ -1057,6 +1040,9 @@ CS.MainScene = class extends Phaser.Scene {
       let target = null;
       if (bot.memoryT > 0 && t && t.alive) target = { x: t.x, y: t.y, isActor: true };
       else if (bot.lastKnown) target = { x: bot.lastKnown.x, y: bot.lastKnown.y, isActor: false };
+      if (!target && bot.profile === 'rusher' && t && t.alive) {
+        target = { x: t.x, y: t.y, isActor: true };
+      }
 
       let dx = 0, dy = 0;
       if (target) {
@@ -1272,9 +1258,12 @@ CS.MainScene = class extends Phaser.Scene {
     this.updateHUD();
   }
 
-  // Spread the initial deployment across opposite diagonals; later respawns stay random.
+  // Blue and red use different diagonal pairs; later respawns stay random.
   pickInitialSpawn(team, used, deploymentIndex = 0) {
-    const anchor = CS.DEPLOYMENT_ANCHORS[deploymentIndex % CS.DEPLOYMENT_ANCHORS.length];
+    const anchors = team === 'blue'
+      ? [CS.DEPLOYMENT_ANCHORS[2], CS.DEPLOYMENT_ANCHORS[1]]
+      : [CS.DEPLOYMENT_ANCHORS[0], CS.DEPLOYMENT_ANCHORS[3]];
+    const anchor = anchors[deploymentIndex % anchors.length];
     const diagonal = CS.openPointNear(anchor[0] * CS.WORLD_W, anchor[1] * CS.WORLD_H, 16, used);
     if (diagonal) return diagonal;
     const points = (team === 'blue' ? CS.BlueSpawns : CS.RedSpawns)
@@ -1562,6 +1551,26 @@ CS.MainScene = class extends Phaser.Scene {
     ctx.fill();
   }
 
+  eraseRearPenumbra(ctx, basePts, p) {
+    if (!p.alive || !basePts || !basePts.length) return;
+    const range = 450;
+    const circle = this.vis.computeCircle(p.x, p.y, range, 64, true);
+    ctx.save();
+    ctx.beginPath();
+    this.appendPolygon(ctx, circle, p.x, p.y);
+    this.appendPolygon(ctx, basePts, p.x, p.y);
+    // Lighten only the annulus outside the core; wall raycasts preserve shadows.
+    ctx.clip('evenodd');
+    const gradient = ctx.createRadialGradient(p.x, p.y, 40, p.x, p.y, range);
+    gradient.addColorStop(0, 'rgba(0,0,0,0.86)');
+    gradient.addColorStop(0.25, 'rgba(0,0,0,0.64)');
+    gradient.addColorStop(0.65, 'rgba(0,0,0,0.26)');
+    gradient.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(p.x - range, p.y - range, range * 2, range * 2);
+    ctx.restore();
+  }
+
   drawReloadIndicator(ctx) {
     const p = this.player, w = CS.Weapons[p.weaponSlot];
     if (!p.alive || w.melee || !p.reloading) return;
@@ -1577,10 +1586,9 @@ CS.MainScene = class extends Phaser.Scene {
 
   drawOverlay(dt) {
     const p = this.player, ctx = this.octx;
-    const dust = this.mapId === 'de_dust2';
-    const shade = dust ? '135,100,60' : '2, 5, 2';
-    const haze = dust ? '180,145,95' : '80,100,80';
-    const optics = dust ? '220,180,120' : '90,140,110';
+    const shade = '2, 5, 2';
+    const haze = '80, 100, 80';
+    const optics = '90, 140, 110';
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, CS.VIEW_W, CS.VIEW_H);
@@ -1603,6 +1611,7 @@ CS.MainScene = class extends Phaser.Scene {
     light.globalCompositeOperation = 'destination-out';
     this.eraseSoftPolygon(light, this.vis.polygon, p.x, p.y,
       (x, y) => this.vis.computePoints(x, y, p.angle, !p.alive, this.elapsed, 80, false), 1);
+    this.eraseRearPenumbra(light, this.vis.polygon, p);
     // allied bot optics share their vision with the player
     for (const bot of this.bots) {
       if (bot.team !== 'blue' || !bot.alive || !bot.vis || !bot.vis.polygon.length) continue;

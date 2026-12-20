@@ -87,15 +87,58 @@ test('turnActor completes a half turn gradually', () => {
 test('reload indicator is a compact world-space bar beside the player', () => {
   const scene = new CS.MainScene();
   scene.player = { alive: true, x: 100, y: 200, weaponSlot: 1, reloading: true, reloadT: 0.85, ammo: 10 };
+  const arcs = [];
   const rects = [];
   const ctx = {
-    save() {}, restore() {}, beginPath() {}, arc() {}, moveTo() {}, lineTo() {}, stroke() {},
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+    arc(...args) { arcs.push(args); },
     fillRect(...args) { rects.push(args); },
   };
   scene.drawReloadIndicator(ctx);
+  assert.equal(arcs.length, 0, 'the reload indicator must not surround the sprite');
   assert.ok(rects.length >= 2, 'reload background and progress should be drawn');
   const [x, y, width] = rects[1];
   assert.ok(x >= 100 && x <= 140 && y < 200 && width <= 40, 'indicator must stay beside the sprite');
+});
+
+test('rear penumbra is clipped outside the current visibility polygon', () => {
+  const scene = new CS.MainScene();
+  const calls = [];
+  const gradient = { addColorStop(...args) { calls.push(['stop', ...args]); } };
+  const ctx = {
+    save() { calls.push(['save']); }, restore() { calls.push(['restore']); },
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    clip(mode) { calls.push(['clip', mode]); },
+    createRadialGradient(...args) { calls.push(['gradient', ...args]); return gradient; },
+    fillRect(...args) { calls.push(['fillRect', ...args]); },
+  };
+  scene.vis = {
+    computeCircle(...args) {
+      calls.push(['circle', ...args]);
+      return [{ x: 1, y: 1 }, { x: 2, y: 2 }];
+    },
+  };
+  const p = { alive: true, x: 100, y: 200, angle: 0 };
+  scene.eraseRearPenumbra(ctx, [{ x: 3, y: 3 }, { x: 4, y: 4 }], p);
+  assert.ok(calls.some(c => c[0] === 'clip' && c[1] === 'evenodd'), 'the core polygon must remain untouched');
+  assert.ok(calls.some(c => c[0] === 'circle' && c[1] === 100 && c[2] === 200 && c[3] === 450), 'the penumbra must be wall-clipped');
+  assert.ok(calls.some(c => c[0] === 'gradient' && c[1] === 100 && c[2] === 200), 'the falloff must be centered on the player');
+  assert.ok(calls.some(c => c[0] === 'fillRect'), 'the rear gradient should be painted');
+});
+
+test('bot profiles produce different navigation routes', () => {
+  const scene = new CS.MainScene();
+  const previousBlocked = CS.segmentBlocked;
+  CS.segmentBlocked = () => false;
+  try {
+    const base = { x: 0, y: 0, flowT: 1, strafeDir: 1, phase: 0 };
+    const rusher = scene.navigationDirection({ ...base, profile: 'rusher' }, { x: 100, y: 0 }, 0.01);
+    const flanker = scene.navigationDirection({ ...base, profile: 'flanker' }, { x: 100, y: 0 }, 0.01);
+    assert.deepEqual(rusher, { x: 1, y: 0 }, 'rusher keeps a direct route');
+    assert.ok(Math.abs(flanker.y) > 0.1, 'flanker should take a curved route');
+  } finally {
+    CS.segmentBlocked = previousBlocked;
+  }
 });
 
 test('requestStart defers until the scene is ready', () => {

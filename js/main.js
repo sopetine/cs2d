@@ -1,12 +1,79 @@
 /* CS2D // Boot — Phaser game, DOM input, resize, UI wiring */
 window.CS = window.CS || {};
 
+CS.SettingsStorage = {
+  key: 'cs2d.settings.v1',
+
+  load() {
+    try {
+      const raw = window.localStorage.getItem(this.key);
+      if (!raw) return {};
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+      const settings = {};
+      if (Number.isInteger(saved.blueBots)) settings.blueBots = Math.max(0, Math.min(5, saved.blueBots));
+      if (Number.isInteger(saved.redBots)) settings.redBots = Math.max(0, Math.min(7, saved.redBots));
+      if (['easy', 'normal', 'hard'].includes(saved.difficulty)) settings.difficulty = saved.difficulty;
+      if (['single', 'multiplayer'].includes(saved.mode)) settings.mode = saved.mode;
+      if (typeof saved.map === 'string' && Object.prototype.hasOwnProperty.call(CS.MAPS, saved.map)) settings.map = saved.map;
+      if (typeof saved.mapSize === 'string' && Object.prototype.hasOwnProperty.call(CS.MAP_SCALES, saved.mapSize)) settings.mapSize = saved.mapSize;
+      if (typeof saved.darkness === 'number' && Number.isFinite(saved.darkness)) settings.darkness = Math.max(0, Math.min(1, saved.darkness));
+      return settings;
+    } catch {
+      return {};
+    }
+  },
+
+  save() {
+    const settings = {
+      blueBots: CS.Settings.blueBots,
+      redBots: CS.Settings.redBots,
+      difficulty: CS.Settings.difficulty,
+      mode: CS.Settings.mode,
+      map: CS.Settings.map,
+      mapSize: CS.Settings.mapSize,
+      darkness: CS.Settings.darkness,
+    };
+    try {
+      window.localStorage.setItem(this.key, JSON.stringify(settings));
+    } catch {
+      // The current tab still works when browser storage is unavailable.
+    }
+  },
+
+  restore() {
+    Object.assign(CS.Settings, this.load());
+    if (CS.setMap) CS.setMap(CS.Settings.map, CS.MAP_SCALES[CS.Settings.mapSize] || 1);
+  },
+
+  applyToControls() {
+    if (typeof document === 'undefined') return;
+    const values = {
+      'set-blue': CS.Settings.blueBots,
+      'set-red': CS.Settings.redBots,
+      'set-diff': CS.Settings.difficulty,
+      'set-mode': CS.Settings.mode,
+      'set-map-choice': CS.Settings.map,
+      'set-map': CS.Settings.mapSize,
+      'set-dark': CS.Settings.darkness,
+    };
+    for (const [id, value] of Object.entries(values)) {
+      const control = document.getElementById(id);
+      if (control) control.value = String(value);
+    }
+  },
+};
+
+CS.SettingsStorage.restore();
+CS.SettingsStorage.applyToControls();
+
 CS.Input = {
   keys: {},
   mouse: { x: 800, y: 500, down: false, justDown: false, clientX: 0, clientY: 0 },
 };
 
 window.addEventListener('DOMContentLoaded', () => {
+  CS.SettingsStorage.applyToControls();
   const config = {
     type: Phaser.CANVAS,
     width: CS.VIEW_W,
@@ -104,7 +171,6 @@ window.addEventListener('DOMContentLoaded', () => {
     if (e.code === 'Digit1' || e.code === 'Numpad1') CS.scene.switchWeapon(1);
     if (e.code === 'Digit2' || e.code === 'Numpad2') CS.scene.switchWeapon(2);
     if (e.code === 'Digit3' || e.code === 'Numpad3') CS.scene.switchWeapon(3);
-    if (e.code === 'KeyT') CS.scene.toggleDayNight();
   });
   window.addEventListener('keyup', e => { input.keys[e.code] = false; });
   window.addEventListener('blur', () => { input.keys = {}; input.mouse.down = false; });
@@ -118,16 +184,16 @@ window.addEventListener('DOMContentLoaded', () => {
     CS.Settings.map = document.getElementById('set-map-choice').value;
     CS.Settings.mapSize = document.getElementById('set-map').value;
     CS.Settings.darkness = parseFloat(document.getElementById('set-dark').value);
-    CS.Settings.timeOfDay = document.getElementById('set-time').value;
+    CS.SettingsStorage.save();
   }
-  document.getElementById('set-dark').addEventListener('input', e => {
-    CS.Settings.darkness = parseFloat(e.target.value);
-    if (CS.scene) CS.scene.applyDayParams();
-  });
-  document.getElementById('set-time').addEventListener('change', e => {
-    if (CS.scene) CS.scene.setTimeOfDay(e.target.value);
-    else CS.Settings.timeOfDay = e.target.value;
-  });
+  const settingsChanged = () => {
+    readSettings();
+    if (CS.scene) CS.scene.applyLightingParams();
+  };
+  for (const control of document.querySelectorAll('#settings input, #settings select')) {
+    control.addEventListener('input', settingsChanged);
+    control.addEventListener('change', settingsChanged);
+  }
   document.getElementById('start-btn').addEventListener('click', () => {
     readSettings();
     if (CS.Settings.mode === 'multiplayer') {

@@ -6,8 +6,10 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 global.window = global;
+global.Phaser = { Scene: class { constructor() {} } };
 vm.runInThisContext(fs.readFileSync(path.join(root, 'js/dust2.js'), 'utf8'));
 vm.runInThisContext(fs.readFileSync(path.join(root, 'js/world.js'), 'utf8'));
+vm.runInThisContext(fs.readFileSync(path.join(root, 'js/scene.js'), 'utf8'));
 
 test('de_dust2 player spawn has clearance in every movement direction', () => {
   CS.setMap('de_dust2', 1);
@@ -22,6 +24,27 @@ test('de_dust2 player spawn has clearance in every movement direction', () => {
       `player cannot move ${direction} from the spawn`,
     );
   }
+});
+
+test('initial deployment keeps teams on separate diagonals', () => {
+  const scene = new CS.MainScene();
+  const originalOpenPoint = CS.openPointNear;
+  const calls = [];
+  CS.openPointNear = (x, y) => { calls.push([x, y]); return [x, y]; };
+  try {
+    scene.pickInitialSpawn('blue', [], 0);
+    scene.pickInitialSpawn('blue', [], 1);
+    scene.pickInitialSpawn('red', [], 0);
+    scene.pickInitialSpawn('red', [], 1);
+  } finally {
+    CS.openPointNear = originalOpenPoint;
+  }
+  assert.deepEqual(calls, [
+    [0.2 * CS.WORLD_W, 0.8 * CS.WORLD_H],
+    [0.8 * CS.WORLD_W, 0.2 * CS.WORLD_H],
+    [0.2 * CS.WORLD_W, 0.2 * CS.WORLD_H],
+    [0.8 * CS.WORLD_W, 0.8 * CS.WORLD_H],
+  ]);
 });
 
 test('deployment anchors produce open, separated diagonal points', () => {
