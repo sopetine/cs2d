@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 global.window = global;
 global.Phaser = { Scene: class { constructor() {} } };
-for (const file of ['js/dust2.js', 'js/world.js', 'js/scene.js']) {
+for (const file of ['js/dust2.js', 'js/world.js', 'js/visibility.js', 'js/scene.js']) {
   vm.runInThisContext(fs.readFileSync(path.join(root, file), 'utf8'));
 }
 
@@ -71,6 +71,27 @@ test('multiplayer snapshots do not carry a day/night mode', () => {
   scene.scoreRed = 0;
   scene.guestActor = null;
   assert.equal('timeOfDay' in scene.makeSnapshot(), false);
+});
+
+test('soft visibility extends wall hits without changing open-space range', () => {
+  const vis = new CS.Visibility();
+  const previousWalls = CS.Walls;
+  const previousGrid = CS.WallGrid;
+  CS.Walls = [{ x: 100, y: -100, w: 20, h: 200 }];
+  CS.WallGrid = null;
+  try {
+    const normal = vis.computePoints(0, 0, 0, false, 0, 16, false);
+    const soft = vis.computePoints(0, 0, 0, false, 0, 16, false, true);
+    const front = points => points.find(pt => pt.x > 0 && Math.abs(pt.y) < 1e-6);
+    const rear = points => points.find(pt => pt.x < 0 && Math.abs(pt.y) < 1e-6);
+    assert.ok(front(normal) && front(soft));
+    assert.ok(rear(normal) && rear(soft));
+    assert.ok(front(soft).x > front(normal).x, 'wall-hit rays must extend for the soft pass');
+    assert.equal(rear(soft).x, rear(normal).x, 'open-space range must not change');
+  } finally {
+    CS.Walls = previousWalls;
+    CS.WallGrid = previousGrid;
+  }
 });
 
 test('the start screen and keyboard have no day/night switch', () => {

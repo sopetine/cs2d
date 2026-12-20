@@ -36,15 +36,15 @@ function boot(stored) {
 test('default settings are a large map at night', () => {
   const { sandbox, elements } = boot();
   assert.equal(sandbox.CS.Settings.mapSize, 'large');
-  assert.equal(sandbox.CS.Settings.darkness, 0.8);
+  assert.equal(sandbox.CS.Settings.darkness, 0.7);
   assert.equal(sandbox.CS.WORLD_W, sandbox.CS.DUST2.width * 2);
   assert.equal(elements['set-map'].value, 'large');
-  assert.equal(elements['set-dark'].value, '0.8');
+  assert.equal(elements['set-dark'].value, '0.7');
 });
 
-test('HTML darkness control defaults to 80 percent', () => {
+test('HTML darkness control defaults to 70 percent', () => {
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-  assert.match(html, /id="set-dark"[^>]*value="0[.]80"/);
+  assert.match(html, /id="set-dark"[^>]*value="0[.]70"/);
 });
 
 test('saved settings survive a fresh browser boot', () => {
@@ -79,6 +79,6 @@ test('saved settings survive a fresh browser boot', () => {
 test('invalid cached JSON falls back to defaults without throwing', () => {
   const { sandbox } = boot('{not valid json');
   assert.equal(sandbox.CS.Settings.mapSize, 'large');
-  assert.equal(sandbox.CS.Settings.darkness, 0.8);
+  assert.equal(sandbox.CS.Settings.darkness, 0.7);
   assert.equal(sandbox.CS.Settings.map, 'de_dust2');
 });

@@ -121,7 +121,8 @@ test('soft light is wall-clipped and the distant rear annulus is gone', () => {
   assert.ok(calls.some(c => c[0] === 'clip'), 'soft layers must be clipped by wall raycasts');
   assert.ok(calls.some(c => c[0] === 'circle' && c[3] > 200), 'the clip must cover the soft edge');
   assert.ok(calls.some(c => c[0] === 'fill' && /blur[(]/.test(c[1] || '')), 'open edges need a blur');
-  assert.ok(calls.some(c => c[0] === 'fill' && c[1] === 'none'), 'the exact core must stay sharp');
+  assert.ok(calls.some(c => c[0] === 'fill' && c[1] === 'blur(18px)' && (c[2] || '').includes('0.62')), 'the core must share the soft falloff');
+  assert.ok(!calls.some(c => c[0] === 'fill' && c[1] === 'none'), 'an unblurred core would restore a hard open edge');
   const source = fs.readFileSync(path.join(root, 'js/scene.js'), 'utf8');
   assert.ok(!source.includes('eraseRearPenumbra'), 'the distant rear light pass must be removed');
 });

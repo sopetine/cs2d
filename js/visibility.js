@@ -7,6 +7,7 @@ CS.Visibility = class {
     this.coneHalf = 1.0;       // ~57° half-angle => 114° cone
     this.coneRange = 900;
     this.nearRadius = 125;
+    this.softWallExtension = 96;
     this.rays = 240;
     this.polygon = [];         // [{x,y}] around full circle, angular order
     this.origin = { x: 0, y: 0 };
@@ -38,7 +39,7 @@ CS.Visibility = class {
     return this.polygon;
   }
 
-  computePoints(ox, oy, aimAngle, dead = false, time = 0, rays = this.rays, corners = true) {
+  computePoints(ox, oy, aimAngle, dead = false, time = 0, rays = this.rays, corners = true, softEdges = false) {
     const pts = [];
     const near = dead ? 90 : this.nearRadius;
     const range = dead ? 90 : this.coneRange;
@@ -62,18 +63,32 @@ CS.Visibility = class {
         maxDist *= 1 + 0.006 * Math.sin(time * 1.7 + a * 5);
       }
       const hit = CS.rayWall(ox, oy, a, maxDist);
-      if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
+      if (softEdges && hit.wall) {
+        // Extend wall-hit rays only for the soft rendering pass. A normal
+        // wall-raycast clip in the renderer will restore the sharp shadow.
+        const d = maxDist + this.softWallExtension;
+        hit.x = ox + Math.cos(a) * d;
+        hit.y = oy + Math.sin(a) * d;
+      } else if (hit.dist < 4) {
+        hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4;
+      }
       pts.push({ x: hit.x, y: hit.y });
     }
     return pts;
   }
 
   /* full-circle raycast polygon: line-of-sight in all directions (muzzle flash) */
-  computeCircle(ox, oy, range, rays = 140, corners = true) {
+  computeCircle(ox, oy, range, rays = 140, corners = true, softEdges = false) {
     const pts = [];
     for (const a of this.rayAngles(ox, oy, rays, corners, range)) {
       const hit = CS.rayWall(ox, oy, a, range);
-      if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
+      if (softEdges && hit.wall) {
+        const d = range + this.softWallExtension;
+        hit.x = ox + Math.cos(a) * d;
+        hit.y = oy + Math.sin(a) * d;
+      } else if (hit.dist < 4) {
+        hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4;
+      }
       pts.push({ x: hit.x, y: hit.y });
     }
     return pts;

@@ -1533,30 +1533,34 @@ CS.MainScene = class extends Phaser.Scene {
 
   eraseSoftPolygon(ctx, basePts, ox, oy, offsetPoints, strength = 1) {
     if (!basePts || !basePts.length) return;
-    // Blur only the open-space perimeter. The wall-raycast bounds clip keeps
-    // shadows behind walls sharp, while the exact core is drawn afterwards.
+    // offsetPoints returns the wall-extended soft polygon. Clipping it with
+    // normal wall raycasts blurs open edges but keeps wall shadows sharp.
+    const softBasePts = offsetPoints(ox, oy) || basePts;
+    if (!softBasePts || !softBasePts.length) return;
     let maxRange = 0;
-    for (const pt of basePts) maxRange = Math.max(maxRange, Math.hypot(pt.x - ox, pt.y - oy));
-    const bounds = this.vis.computeCircle(ox, oy, maxRange + 64, 64, true);
+    for (const pt of softBasePts) maxRange = Math.max(maxRange, Math.hypot(pt.x - ox, pt.y - oy));
+    const bounds = this.vis.computeCircle(ox, oy, maxRange + 100, 64, true);
     ctx.save();
     ctx.beginPath();
     this.appendPolygon(ctx, bounds, ox, oy);
     ctx.clip();
-    const layers = [[12, 0, 18, 0.16], [-12, 0, 18, 0.16], [0, 12, 18, 0.16], [0, -12, 18, 0.16]];
-    for (const [dx, dy, blur, alpha] of layers) {
+    const blur = 18;
+    const layers = [[12, 0, blur, 0.16], [-12, 0, blur, 0.16], [0, 12, blur, 0.16], [0, -12, blur, 0.16]];
+    for (const [dx, dy, layerBlur, alpha] of layers) {
       const x = ox + dx, y = oy + dy;
-      const pts = CS.collidesWall(x, y, 2) ? basePts : offsetPoints(x, y);
+      const pts = CS.collidesWall(x, y, 2) ? softBasePts : offsetPoints(x, y);
       if (!pts || !pts.length) continue;
-      ctx.filter = `blur(${blur}px)`;
+      ctx.filter = `blur(${layerBlur}px)`;
       ctx.fillStyle = `rgba(0,0,0,${alpha * strength})`;
       this.polygonPath(ctx, pts, ox, oy);
       ctx.fill();
     }
+    ctx.filter = `blur(${blur}px)`;
+    ctx.fillStyle = `rgba(0,0,0,${0.62 * strength})`;
+    this.polygonPath(ctx, softBasePts, ox, oy);
+    ctx.fill();
     ctx.filter = 'none';
     ctx.restore();
-    ctx.fillStyle = `rgba(0,0,0,${0.62 * strength})`;
-    this.polygonPath(ctx, basePts, ox, oy);
-    ctx.fill();
   }
 
   drawReloadIndicator(ctx) {
@@ -1595,15 +1599,15 @@ CS.MainScene = class extends Phaser.Scene {
     light.setTransform(zoom * maskScale, 0, 0, zoom * maskScale,
       -(cam ? cam.scrollX : 0) * zoom * maskScale,
       -(cam ? cam.scrollY : 0) * zoom * maskScale);
-    // Soft penumbra from offset light origins; exact core stays wall-sharp.
+    // Soft penumbra from wall-extended offset rays; wall bounds keep shadows sharp.
     light.globalCompositeOperation = 'destination-out';
     this.eraseSoftPolygon(light, this.vis.polygon, p.x, p.y,
-      (x, y) => this.vis.computePoints(x, y, p.angle, !p.alive, this.elapsed, 80, false), 1);
+      (x, y) => this.vis.computePoints(x, y, p.angle, !p.alive, this.elapsed, 80, false, true), 1);
     // allied bot optics share their vision with the player
     for (const bot of this.bots) {
       if (bot.team !== 'blue' || !bot.alive || !bot.vis || !bot.vis.polygon.length) continue;
       this.eraseSoftPolygon(light, bot.vis.polygon, bot.x, bot.y,
-        (x, y) => bot.vis.computePoints(x, y, bot.angle, false, this.elapsed, 60, false), 0.72);
+        (x, y) => bot.vis.computePoints(x, y, bot.angle, false, this.elapsed, 60, false, true), 0.72);
     }
     // muzzle flash: brief 360° illumination, still clipped by walls
     if (this.flashPoly) {
@@ -1611,7 +1615,7 @@ CS.MainScene = class extends Phaser.Scene {
       const a = 0.92 * f * f;
       const flashR = this.muzzleIllumR * (0.35 + 0.65 * f);
       this.eraseSoftPolygon(light, this.flashPoly, p.x, p.y,
-        (x, y) => this.vis.computeCircle(x, y, flashR, 70, false), a);
+        (x, y) => this.vis.computeCircle(x, y, flashR, 70, false, true), a);
     }
     // light falloff inside the cone (darken far end smoothly)
     light.globalCompositeOperation = 'source-over';
