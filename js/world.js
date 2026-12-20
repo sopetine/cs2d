@@ -3,6 +3,8 @@ window.CS = window.CS || {};
 
 CS.WORLD_W = 1600;
 CS.WORLD_H = 1000;
+CS.VIEW_W = 1600;
+CS.VIEW_H = 1000;
 
 CS.Walls = [
   // outer border
@@ -58,6 +60,12 @@ CS.DIFFICULTY = {
   normal: { aim: 1, reaction: 1, dmg: 1, speed: 1, burst: 1, detect: 1 },
   hard:   { aim: 1.5, reaction: 0.55, dmg: 1.25, speed: 1.15, burst: 0.8, detect: 1.2 },
 };
+CS.BOT_PROFILES = [
+  { name: 'rusher', speed: 1.25, accuracy: 0.85, scan: 0, patrol: 2 },
+  { name: 'careful', speed: 0.72, accuracy: 1.15, scan: 2, patrol: 8 },
+  { name: 'flanker', speed: 1, accuracy: 1, scan: 0.5, patrol: 4 },
+];
+CS.DEPLOYMENT_ANCHORS = [[0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]];
 
 /* Map sizes: uniform scale of the selected 1600x1000 layout */
 CS.MAP_SCALES = { small: 1, medium: 1.5, large: 2 };
@@ -67,54 +75,55 @@ CS.SitesBase = CS.Sites.map(s => ({ ...s }));
 CS.PlayerSpawnBase = { ...CS.PLAYER_SPAWN };
 CS.MAPS = {
   cs2d: {
+    width: 1600, height: 1000,
     walls: CS.WallsBase,
     sites: CS.SitesBase,
     spawns: CS.SpawnsBase,
     playerSpawn: CS.PlayerSpawnBase,
   },
   de_dust2: {
-    walls: [
-      ...CS.WallsBase.slice(0, 4).map(w => ({ ...w })),
-      // Long A corridor and site A entrance
-      { x: 900, y: 110, w: 500, h: 28 },
-      { x: 900, y: 270, w: 180, h: 28 }, { x: 1240, y: 270, w: 160, h: 28 },
-      // Mid compound with four entrances
-      { x: 620, y: 400, w: 140, h: 28 }, { x: 840, y: 400, w: 140, h: 28 },
-      { x: 620, y: 600, w: 140, h: 28 }, { x: 840, y: 600, w: 140, h: 28 },
-      { x: 620, y: 400, w: 28, h: 100 }, { x: 620, y: 528, w: 28, h: 100 },
-      { x: 952, y: 400, w: 28, h: 100 }, { x: 952, y: 528, w: 28, h: 100 },
-      { x: 760, y: 480, w: 60, h: 40 },
-      // B tunnel with side openings
-      { x: 150, y: 700, w: 180, h: 28 }, { x: 430, y: 700, w: 170, h: 28 },
-      { x: 150, y: 860, w: 180, h: 28 }, { x: 430, y: 860, w: 170, h: 28 },
-      // Cover and sight-line breakers
-      { x: 300, y: 170, w: 90, h: 90 }, { x: 1210, y: 420, w: 90, h: 90 },
-      { x: 300, y: 480, w: 90, h: 90 }, { x: 1210, y: 740, w: 90, h: 90 },
-      { x: 520, y: 250, w: 36, h: 36 }, { x: 1000, y: 750, w: 36, h: 36 },
-      { x: 360, y: 636, w: 36, h: 36 }, { x: 1360, y: 316, w: 36, h: 36 },
-      { x: 160, y: 300, w: 32, h: 220 }, { x: 1408, y: 480, w: 32, h: 220 },
-      { x: 680, y: 110, w: 240, h: 32 }, { x: 680, y: 858, w: 240, h: 32 },
-      { x: 440, y: 480, w: 32, h: 120 }, { x: 1128, y: 400, w: 32, h: 120 },
-    ],
-    sites: [
-      { x: 1370, y: 190, label: 'A' },
-      { x: 300, y: 780, label: 'B' },
-    ],
-    spawns: [
-      [1480, 100], [1480, 900], [800, 60], [800, 940], [1500, 500],
-      [120, 120], [120, 880], [700, 500], [1100, 500], [500, 920], [500, 100],
-    ],
-    playerSpawn: { x: 90, y: 560 },
+    width: CS.DUST2.width, height: CS.DUST2.height,
+    walls: CS.DUST2.walls.map(w => ({ x: w[0], y: w[1], w: w[2], h: w[3] })),
+    sites: CS.DUST2.sites.map(s => ({ ...s })),
+    spawns: CS.DUST2.blueSpawns.concat(CS.DUST2.redSpawns).map(s => [...s]),
+    blueSpawns: CS.DUST2.blueSpawns.map(s => [...s]),
+    redSpawns: CS.DUST2.redSpawns.map(s => [...s]),
+    // The second blue spawn has clearance in all four movement directions.
+    playerSpawn: { x: CS.DUST2.blueSpawns[1][0], y: CS.DUST2.blueSpawns[1][1] },
   },
 };
+CS.buildWallGrid = function () {
+  const cell = 64;
+  const cols = Math.max(1, Math.ceil(CS.WORLD_W / cell));
+  const rows = Math.max(1, Math.ceil(CS.WORLD_H / cell));
+  const cells = new Array(cols * rows);
+  for (let i = 0; i < CS.Walls.length; i++) {
+    const w = CS.Walls[i];
+    const x0 = Math.max(0, Math.floor(w.x / cell));
+    const y0 = Math.max(0, Math.floor(w.y / cell));
+    const x1 = Math.min(cols - 1, Math.floor((w.x + w.w) / cell));
+    const y1 = Math.min(rows - 1, Math.floor((w.y + w.h) / cell));
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
+      const index = gy * cols + gx;
+      if (!cells[index]) cells[index] = [];
+      cells[index].push(i);
+    }
+  }
+  CS.WallGrid = { cell, cols, rows, cells };
+};
+
 CS.setMap = function (mapId, mult = 1) {
   const def = CS.MAPS[mapId] || CS.MAPS.cs2d;
-  CS.WORLD_W = 1600 * mult;
-  CS.WORLD_H = 1000 * mult;
+  CS.WORLD_W = (def.width || 1600) * mult;
+  CS.WORLD_H = (def.height || 1000) * mult;
   CS.Walls = def.walls.map(w => ({ ...w, x: w.x * mult, y: w.y * mult, w: w.w * mult, h: w.h * mult }));
-  CS.Spawns = def.spawns.map(s => [s[0] * mult, s[1] * mult]);
+  const scaleSpawns = list => list.map(s => [s[0] * mult, s[1] * mult]);
+  CS.Spawns = scaleSpawns(def.spawns);
+  CS.BlueSpawns = scaleSpawns(def.blueSpawns || def.spawns);
+  CS.RedSpawns = scaleSpawns(def.redSpawns || def.spawns);
   CS.Sites = def.sites.map(s => ({ ...s, x: s.x * mult, y: s.y * mult }));
   CS.PLAYER_SPAWN = { x: def.playerSpawn.x * mult, y: def.playerSpawn.y * mult };
+  CS.buildWallGrid();
 };
 CS.setMapScale = function (mult) { CS.setMap(CS.Settings.map || 'cs2d', mult); };
 CS.setMap(CS.Settings.map, 1);
@@ -128,8 +137,36 @@ CS.circleRect = function (cx, cy, r, rect) {
 };
 
 CS.collidesWall = function (x, y, r) {
+  const grid = CS.WallGrid;
+  if (grid) {
+    const x0 = Math.max(0, Math.floor((x - r) / grid.cell));
+    const y0 = Math.max(0, Math.floor((y - r) / grid.cell));
+    const x1 = Math.min(grid.cols - 1, Math.floor((x + r) / grid.cell));
+    const y1 = Math.min(grid.rows - 1, Math.floor((y + r) / grid.cell));
+    for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
+      const list = grid.cells[gy * grid.cols + gx];
+      if (list) for (const i of list) if (CS.circleRect(x, y, r, CS.Walls[i])) return true;
+    }
+    return false;
+  }
   for (const w of CS.Walls) if (CS.circleRect(x, y, r, w)) return true;
   return false;
+};
+
+CS.openPointNear = function (x, y, radius = 13, used = []) {
+  const clamp = (v, max) => Math.max(radius, Math.min(max - radius, v));
+  for (let ring = 0; ring <= 12; ring++) {
+    const distance = ring * 48;
+    const steps = ring === 0 ? 1 : 16;
+    for (let i = 0; i < steps; i++) {
+      const angle = i / steps * Math.PI * 2;
+      const px = clamp(x + Math.cos(angle) * distance, CS.WORLD_W);
+      const py = clamp(y + Math.sin(angle) * distance, CS.WORLD_H);
+      if (used.some(p => Math.hypot(p[0] - px, p[1] - py) < 120)) continue;
+      if (!CS.collidesWall(px, py, radius)) return [px, py];
+    }
+  }
+  return null;
 };
 
 /* segment vs rect (slab method) -> t in [0,1] or -1 */
@@ -153,24 +190,56 @@ CS.segRect = function (x1, y1, x2, y2, rect) {
 CS.rayWall = function (ox, oy, angle, maxDist) {
   const dx = Math.cos(angle), dy = Math.sin(angle);
   let best = maxDist, hit = null;
-  for (const w of CS.Walls) {
+  const testWall = w => {
     // skip walls containing the ray origin (degenerate case)
-    if (ox > w.x && ox < w.x + w.w && oy > w.y && oy < w.y + w.h) continue;
+    if (ox > w.x && ox < w.x + w.w && oy > w.y && oy < w.y + w.h) return;
     const t = CS.segRect(ox, oy, ox + dx * maxDist, oy + dy * maxDist, w);
     if (t >= 0) {
       const d = t * maxDist;
       if (d < best) { best = d; hit = w; }
     }
+  };
+  const grid = CS.WallGrid;
+  if (!grid) {
+    for (const w of CS.Walls) testWall(w);
+    return { dist: best, x: ox + dx * best, y: oy + dy * best, wall: hit };
+  }
+
+  // DDA visits only grid cells crossed by the ray, not the whole map.
+  const cell = grid.cell;
+  let gx = Math.floor(ox / cell), gy = Math.floor(oy / cell);
+  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+  const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+  const nextX = stepX > 0 ? (gx + 1) * cell : gx * cell;
+  const nextY = stepY > 0 ? (gy + 1) * cell : gy * cell;
+  let tMaxX = stepX ? (nextX - ox) / dx : Infinity;
+  let tMaxY = stepY ? (nextY - oy) / dy : Infinity;
+  if (tMaxX < 0) tMaxX = 0;
+  if (tMaxY < 0) tMaxY = 0;
+  const tDeltaX = stepX ? Math.abs(cell / dx) : Infinity;
+  const tDeltaY = stepY ? Math.abs(cell / dy) : Infinity;
+  let t = 0;
+  while (t <= maxDist) {
+    if (gx >= 0 && gy >= 0 && gx < grid.cols && gy < grid.rows) {
+      const list = grid.cells[gy * grid.cols + gx];
+      if (list) for (const i of list) testWall(CS.Walls[i]);
+    }
+    if (tMaxX < tMaxY) {
+      t = tMaxX; gx += stepX; tMaxX += tDeltaX;
+    } else {
+      t = tMaxY; gy += stepY; tMaxY += tDeltaY;
+    }
+    if (t > best) break;
   }
   return { dist: best, x: ox + dx * best, y: oy + dy * best, wall: hit };
 };
 
 /* exact segment-vs-walls test (line of sight) */
 CS.segmentBlocked = function (x1, y1, x2, y2) {
-  for (const w of CS.Walls) {
-    if (CS.segRect(x1, y1, x2, y2, w) >= 0) return true;
-  }
-  return false;
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < 1e-6) return false;
+  const hit = CS.rayWall(x1, y1, Math.atan2(y2 - y1, x2 - x1), len);
+  return !!hit.wall;
 };
 
 /* segment vs circle -> t of first hit or -1 */
@@ -193,6 +262,14 @@ CS.angleDiff = function (a, b) {
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
   return d;
+};
+
+CS.TURN_RATE = 16;
+CS.turnActor = function (a, targetAngle, dt, rate = CS.TURN_RATE) {
+  const maxDelta = rate * dt;
+  a.angle += Math.max(-maxDelta, Math.min(maxDelta, CS.angleDiff(targetAngle, a.angle)));
+  a.aimAngle = a.angle;
+  if (a.sprite) a.sprite.setRotation(a.angle);
 };
 
 /* Flow field: BFS distance grid toward a target, for bot navigation */

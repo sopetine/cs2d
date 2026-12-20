@@ -68,6 +68,5 @@ CS.makeActor = function (scene, opts) {
     botMag: CS.BOT_RIFLE.mag, botReloadT: 0,
     phase: Math.random() * Math.PI * 2,
     aimAngle: opts.angle || 0, suppressedT: 0, scanning: 0, scanBase: 0,
-    dying: 0, deathSpin: 0,
   };
 };

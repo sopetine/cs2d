@@ -12,17 +12,19 @@ CS.Visibility = class {
     this.origin = { x: 0, y: 0 };
   }
 
-  rayAngles(ox, oy, rays) {
+  rayAngles(ox, oy, rays, corners = true, range = Infinity) {
     const TAU = Math.PI * 2;
     const angles = [];
     for (let i = 0; i < rays; i++) angles.push(i / rays * TAU);
     const epsilon = 0.0002;
     // Uniform rays alone round off wall corners and fill shadows with light.
-    for (const w of CS.Walls) {
+    if (corners) for (const w of CS.Walls) {
       const xs = [w.x, w.x + w.w], ys = [w.y, w.y + w.h];
       for (const x of xs) for (const y of ys) {
         if (x === ox && y === oy) continue;
-        const base = (Math.atan2(y - oy, x - ox) + TAU) % TAU;
+        const dx = x - ox, dy = y - oy;
+        if (dx * dx + dy * dy > (range + 64) * (range + 64)) continue;
+        const base = (Math.atan2(dy, dx) + TAU) % TAU;
         angles.push((base - epsilon + TAU) % TAU, base, (base + epsilon) % TAU);
       }
     }
@@ -32,11 +34,16 @@ CS.Visibility = class {
 
   compute(ox, oy, aimAngle, dead = false, time = 0) {
     this.origin.x = ox; this.origin.y = oy;
+    this.polygon = this.computePoints(ox, oy, aimAngle, dead, time);
+    return this.polygon;
+  }
+
+  computePoints(ox, oy, aimAngle, dead = false, time = 0, rays = this.rays, corners = true) {
     const pts = [];
     const near = dead ? 90 : this.nearRadius;
     const range = dead ? 90 : this.coneRange;
     const half = dead ? Math.PI : this.coneHalf;
-    for (const a of this.rayAngles(ox, oy, this.rays)) {
+    for (const a of this.rayAngles(ox, oy, rays, corners, range)) {
       let maxDist;
       if (dead) {
         maxDist = near;
@@ -45,33 +52,26 @@ CS.Visibility = class {
         // egg-shaped peripheral field, tapering behind the soldier
         const nearShape = 0.62 + 0.38 * (0.5 + 0.5 * Math.cos(rel));
         const nearD = near * nearShape;
-        // soft angular feather at the cone edge instead of a hard geometric step
+        // The rear transition is wider and longer than the frontal cone edge.
         const ar = Math.abs(rel);
-        const feather = 0.25;
+        const feather = 0.35 + 0.75 * (0.5 - 0.5 * Math.cos(rel));
         let coneF = ar <= half ? 1 : ar >= half + feather ? 0 : 1 - (ar - half) / feather;
         coneF = coneF * coneF * (3 - 2 * coneF); // smoothstep
         maxDist = nearD + (range - nearD) * coneF;
-        // organic shimmer of the light boundary (slow, subtle)
-        maxDist *= 1 + 0.015 * Math.sin(time * 2.1 + a * 13) + 0.01 * Math.sin(time * 4.7 + a * 7);
+        // Low-frequency variation avoids a geometric, flickering boundary.
+        maxDist *= 1 + 0.006 * Math.sin(time * 1.7 + a * 5);
       }
       const hit = CS.rayWall(ox, oy, a, maxDist);
       if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
       pts.push({ x: hit.x, y: hit.y });
     }
-    this.polygon = pts;
     return pts;
   }
 
-  /* scale polygon points around origin (for soft-edge erase layers) */
-  scaledPoints(scale) {
-    const o = this.origin;
-    return this.polygon.map(p => ({ x: o.x + (p.x - o.x) * scale, y: o.y + (p.y - o.y) * scale }));
-  }
-
   /* full-circle raycast polygon: line-of-sight in all directions (muzzle flash) */
-  computeCircle(ox, oy, range, rays = 140) {
+  computeCircle(ox, oy, range, rays = 140, corners = true) {
     const pts = [];
-    for (const a of this.rayAngles(ox, oy, rays)) {
+    for (const a of this.rayAngles(ox, oy, rays, corners, range)) {
       const hit = CS.rayWall(ox, oy, a, range);
       if (hit.dist < 4) { hit.x = ox + Math.cos(a) * 4; hit.y = oy + Math.sin(a) * 4; }
       pts.push({ x: hit.x, y: hit.y });

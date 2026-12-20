@@ -9,10 +9,10 @@ CS.Input = {
 window.addEventListener('DOMContentLoaded', () => {
   const config = {
     type: Phaser.CANVAS,
-    width: CS.WORLD_W,
-    height: CS.WORLD_H,
+    width: CS.VIEW_W,
+    height: CS.VIEW_H,
     parent: 'stage',
-    backgroundColor: '#0d120d',
+    backgroundColor: '#1a140e',
     physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
     scene: [CS.MainScene],
     audio: { noAudio: true },
@@ -40,23 +40,34 @@ window.addEventListener('DOMContentLoaded', () => {
     grain.style.backgroundImage = `url(${nc.toDataURL()})`;
   }
 
-  // ---- resize: scale stage (both canvases) to fit window ----
+  // ---- resize: keep a fixed game viewport and scale it to the window ----
   function resize() {
-    const scale = Math.min(window.innerWidth / CS.WORLD_W, window.innerHeight / CS.WORLD_H);
+    const scale = Math.min(window.innerWidth / CS.VIEW_W, window.innerHeight / CS.VIEW_H);
     input.pxPerUnit = scale;
-    stage.style.width = CS.WORLD_W * scale + 'px';
-    stage.style.height = CS.WORLD_H * scale + 'px';
+    stage.style.width = CS.VIEW_W * scale + 'px';
+    stage.style.height = CS.VIEW_H * scale + 'px';
+    updateMouseWorld();
   }
   window.addEventListener('resize', resize);
   resize();
 
-  // ---- mouse ----
+  // ---- mouse: convert screen coordinates through the current camera ----
+  function updateMouseWorld() {
+    const rect = game.canvas.getBoundingClientRect();
+    const cam = CS.scene && CS.scene.cameras ? CS.scene.cameras.main : null;
+    const zoom = cam ? cam.zoom : 1;
+    input.mouse.x = (cam ? cam.scrollX : 0) + (input.mouse.clientX - rect.left) / rect.width * CS.VIEW_W / zoom;
+    input.mouse.y = (cam ? cam.scrollY : 0) + (input.mouse.clientY - rect.top) / rect.height * CS.VIEW_H / zoom;
+  }
+  CS.updateMouseWorld = updateMouseWorld;
+  input.mouse.clientX = window.innerWidth / 2;
+  input.mouse.clientY = window.innerHeight / 2;
+  updateMouseWorld();
+
   function updateMouse(e) {
     input.mouse.clientX = e.clientX;
     input.mouse.clientY = e.clientY;
-    const rect = game.canvas.getBoundingClientRect();
-    input.mouse.x = (e.clientX - rect.left) / rect.width * CS.WORLD_W;
-    input.mouse.y = (e.clientY - rect.top) / rect.height * CS.WORLD_H;
+    updateMouseWorld();
     const ch = document.getElementById('crosshair');
     ch.style.left = e.clientX + 'px';
     ch.style.top = e.clientY + 'px';
