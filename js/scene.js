@@ -1,6 +1,14 @@
 /* CS2D // MainScene — game logic, combat, bots, grenades, VFX, FOV overlay */
 window.CS = window.CS || {};
 
+CS.requestStart = function () {
+  if (CS.scene) {
+    CS.scene.startGame();
+  } else {
+    CS.pendingStart = true;
+  }
+};
+
 CS.MainScene = class extends Phaser.Scene {
   constructor() { super('main'); }
 
@@ -169,7 +177,10 @@ CS.MainScene = class extends Phaser.Scene {
     this.resetGame();
     this.updateCamera(0, true);
     CS.scene = this; // debug/testing handle
-    if (CS.pendingStart) { CS.pendingStart = false; this.state = 'playing'; }
+    if (CS.pendingStart) {
+      CS.pendingStart = false;
+      this.startGame();
+    }
   }
 
   // ================= GAME FLOW =================
@@ -293,6 +304,7 @@ CS.MainScene = class extends Phaser.Scene {
     this.resetGame();
     this.updateCamera(0, true);
     this.state = 'playing';
+    document.getElementById('start-screen').classList.add('hidden');
   }
 
   endGame(won) {

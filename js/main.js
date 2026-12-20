@@ -127,12 +127,11 @@ window.addEventListener('DOMContentLoaded', () => {
     } else if (CS.Net.role && !CS.Net.guestConnected) {
       CS.Net.role = null; // solo deploy, room not in use
     }
-    document.getElementById('start-screen').classList.add('hidden');
-    CS.scene.startGame();
+    CS.requestStart();
   });
   document.getElementById('restart-btn').addEventListener('click', () => {
     document.getElementById('end-screen').classList.add('hidden');
-    CS.scene.startGame();
+    CS.requestStart();
   });
   document.getElementById('end-settings-btn').addEventListener('click', () => {
     document.getElementById('end-screen').classList.add('hidden');
@@ -153,6 +152,6 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('resume-btn').addEventListener('click', () => CS.scene.togglePause());
   document.getElementById('pause-restart-btn').addEventListener('click', () => {
     document.getElementById('pause-screen').classList.add('hidden');
-    CS.scene.startGame();
+    CS.requestStart();
   });
 });

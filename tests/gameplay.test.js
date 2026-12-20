@@ -97,3 +97,23 @@ test('reload indicator is a compact world-space bar beside the player', () => {
   const [x, y, width] = rects[1];
   assert.ok(x >= 100 && x <= 140 && y < 200 && width <= 40, 'indicator must stay beside the sprite');
 });
+
+test('requestStart defers until the scene is ready', () => {
+  const previousScene = CS.scene;
+  const previousPendingStart = CS.pendingStart;
+  let startCalls = 0;
+  try {
+    CS.scene = null;
+    CS.pendingStart = false;
+    CS.requestStart();
+    assert.equal(CS.pendingStart, true, 'an early start request must be queued');
+    assert.equal(startCalls, 0);
+
+    CS.scene = { startGame() { startCalls++; } };
+    CS.requestStart();
+    assert.equal(startCalls, 1, 'a ready scene should start immediately');
+  } finally {
+    CS.scene = previousScene;
+    CS.pendingStart = previousPendingStart;
+  }
+});

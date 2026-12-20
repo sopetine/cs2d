@@ -63,8 +63,7 @@ CS.Net = {
       this.conn = conn;
       conn.on('open', () => {
         this.status('CONNECTED');
-        document.getElementById('start-screen').classList.add('hidden');
-        if (CS.scene) CS.scene.startGame();
+        CS.requestStart();
       });
       conn.on('data', data => { if (CS.scene) CS.scene.applySnapshot(data); });
       conn.on('close', () => { if (CS.scene) CS.scene.onHostLeft(); });
